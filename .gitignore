@@ -1,0 +1,16 @@
+node_modules/
+www/
+android/app/src/main/assets/www/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+screenshots/step*.png
+*.log
+.idea/
+.DS_Store
+Thumbs.db
+
+# 只提交最新 APK，旧版本留本地
+dist/*
+!dist/memo-reminder-v1.3.1.apk

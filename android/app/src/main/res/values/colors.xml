@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="app_background">#EEF0F9</color>
+    <color name="brand">#5B5BF0</color>
+    <color name="brand_dark">#8B5CF6</color>
+    <color name="reminder_background">#0C0E18</color>
+</resources>

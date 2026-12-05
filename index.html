@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#eef0f9" />
+    <meta name="description" content="备忘提醒：每天、每周、每月到点提醒，支持系统通知。" />
+    <title>备忘提醒</title>
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="app" id="app">
+      <section class="view" id="view-today">
+        <header class="hero">
+          <div class="hero__head">
+            <div>
+              <p class="hero__greet" id="greet">下午好</p>
+              <h1 class="hero__date" id="today-date">12月5日 · 周六</h1>
+            </div>
+            <span class="hero__mark" aria-hidden="true"><svg class="icon"><use href="#i-sparkle"></use></svg></span>
+          </div>
+          <div class="hero__body">
+            <div class="ring" id="today-ring">
+              <svg viewBox="0 0 64 64" aria-hidden="true">
+                <circle class="ring__track" cx="32" cy="32" r="26"></circle>
+                <circle class="ring__bar" id="ring-bar" cx="32" cy="32" r="26"></circle>
+              </svg>
+              <span class="ring__text" id="ring-text">0</span>
+            </div>
+            <div class="hero__summary">
+              <p class="hero__title" id="today-summary">今天还没有安排</p>
+              <p class="hero__hint" id="today-hint">点右下角 +，一句话就能加提醒</p>
+            </div>
+          </div>
+        </header>
+
+        <div class="section-head">
+          <h2>今天的安排</h2>
+          <span class="section-head__meta" id="today-count-label">0 件</span>
+        </div>
+        <ul class="task-list" id="today-list"></ul>
+        <div class="empty" id="today-empty" hidden>
+          <div class="empty__art" aria-hidden="true">
+            <span class="empty__blob empty__blob--a"></span>
+            <span class="empty__blob empty__blob--b"></span>
+            <span class="empty__icon"><svg class="icon"><use href="#i-sparkle"></use></svg></span>
+          </div>
+          <h3>今天没有安排</h3>
+          <p>给自己定个小目标，比如每天喝够 8 杯水。</p>
+        </div>
+      </section>
+
+      <section class="view" id="view-plans" hidden>
+        <header class="page-head">
+          <h1>计划</h1>
+          <p id="plans-sub">共 0 个提醒</p>
+        </header>
+        <div class="filter-row" id="plans-filter">
+          <button type="button" class="filter is-active" data-filter="all">全部</button>
+          <button type="button" class="filter" data-filter="daily">每天</button>
+          <button type="button" class="filter" data-filter="weekly">每周</button>
+          <button type="button" class="filter" data-filter="monthly">每月</button>
+          <button type="button" class="filter" data-filter="once">一次</button>
+        </div>
+        <ul class="plan-list" id="plans-list"></ul>
+        <div class="empty" id="plans-empty" hidden>
+          <div class="empty__art" aria-hidden="true">
+            <span class="empty__blob empty__blob--a"></span>
+            <span class="empty__blob empty__blob--b"></span>
+            <span class="empty__icon"><svg class="icon"><use href="#i-layers"></use></svg></span>
+          </div>
+          <h3>还没有提醒</h3>
+          <p>点右下角的 +，说一句话就能添加。</p>
+        </div>
+      </section>
+
+      <section class="view" id="view-calendar" hidden>
+        <header class="page-head">
+          <h1>日历</h1>
+          <p>看看之后哪一天有安排</p>
+        </header>
+        <div class="calendar">
+          <div class="calendar__bar">
+            <button type="button" class="calendar__nav is-flip" id="cal-prev" aria-label="上个月"><svg class="icon"><use href="#i-chevron"></use></svg></button>
+            <h2 id="cal-title">2026年12月</h2>
+            <button type="button" class="calendar__nav" id="cal-next" aria-label="下个月"><svg class="icon"><use href="#i-chevron"></use></svg></button>
+            <button type="button" class="calendar__today" id="cal-today">今天</button>
+          </div>
+          <div class="calendar__weekdays">
+            <span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span>
+          </div>
+          <div class="calendar__grid" id="cal-grid"></div>
+        </div>
+        <div class="section-head">
+          <h2 id="cal-day-title">今天</h2>
+          <span class="section-head__meta" id="cal-day-count">0 件</span>
+        </div>
+        <ul class="task-list" id="cal-list"></ul>
+        <div class="empty" id="cal-empty" hidden>
+          <div class="empty__art" aria-hidden="true">
+            <span class="empty__blob empty__blob--a"></span>
+            <span class="empty__blob empty__blob--b"></span>
+            <span class="empty__icon"><svg class="icon"><use href="#i-calendar"></use></svg></span>
+          </div>
+          <h3>这一天没有安排</h3>
+          <p>点日历上的其他日期看看，或者点右下角 + 添加提醒。</p>
+        </div>
+      </section>
+
+      <section class="view" id="view-settings" hidden>
+        <header class="page-head">
+          <h1>设置</h1>
+          <p id="settings-mode">网页预览模式</p>
+        </header>
+
+        <div class="section-head"><h2>提醒</h2></div>
+        <div class="card setting">
+          <span class="setting__icon setting__icon--bell"><svg class="icon"><use href="#i-bell"></use></svg></span>
+          <div class="setting__main">
+            <div class="setting__title"><h3>系统通知</h3><span class="dot" id="setting-notify-dot"></span></div>
+            <p class="setting__desc" id="setting-notify-desc">开启后，退出 App 也能收到到点提醒</p>
+          </div>
+          <button type="button" class="setting__action" id="setting-notify-btn">开启</button>
+        </div>
+        <div class="card setting" id="setting-exact" hidden>
+          <span class="setting__icon setting__icon--shield"><svg class="icon"><use href="#i-shield"></use></svg></span>
+          <div class="setting__main">
+            <div class="setting__title"><h3>精确提醒</h3><span class="dot" id="setting-exact-dot"></span></div>
+            <p class="setting__desc" id="setting-exact-desc">允许精确闹钟后，到点更准时</p>
+          </div>
+          <button type="button" class="setting__action" id="setting-exact-btn">去授权</button>
+        </div>
+        <div class="card setting setting--static">
+          <span class="setting__icon setting__icon--clock"><svg class="icon"><use href="#i-clock"></use></svg></span>
+          <div class="setting__main">
+            <div class="setting__title"><h3>已安排系统提醒</h3></div>
+            <p class="setting__desc" id="setting-scheduled">0 条</p>
+          </div>
+        </div>
+
+        <div class="section-head"><h2>提醒方式</h2></div>
+        <div class="card block-card">
+          <div class="block-card__head">
+            <h3>到点提醒样式</h3>
+            <span class="block-card__value" id="setting-mode-value">系统通知</span>
+          </div>
+          <div class="segmented" id="setting-mode">
+            <button type="button" class="segmented__item is-active" data-mode="notification">系统通知</button>
+            <button type="button" class="segmented__item" data-mode="fullscreen">全屏弹窗</button>
+          </div>
+          <div class="block-row">
+            <span class="block-row__label">震动</span>
+            <div class="tiny-chips" id="setting-vibration">
+              <button type="button" data-vibration="0">关闭</button>
+              <button type="button" data-vibration="400">短</button>
+              <button type="button" data-vibration="1200" class="is-active">中</button>
+              <button type="button" data-vibration="3000">长</button>
+              <button type="button" data-vibration="-1">持续</button>
+            </div>
+          </div>
+          <div class="block-row">
+            <span class="block-row__label">铃声</span>
+            <button type="button" class="tiny-toggle" id="setting-sound">跟随系统</button>
+          </div>
+        </div>
+        <div class="card setting" id="setting-fullscreen" hidden>
+          <span class="setting__icon setting__icon--shield"><svg class="icon"><use href="#i-bell"></use></svg></span>
+          <div class="setting__main">
+            <div class="setting__title"><h3>全屏弹窗权限</h3><span class="dot" id="setting-fullscreen-dot"></span></div>
+            <p class="setting__desc" id="setting-fullscreen-desc">Android 14+ 需要允许全屏通知</p>
+          </div>
+          <button type="button" class="setting__action" id="setting-fullscreen-btn">去授权</button>
+        </div>
+        <div class="card setting" id="setting-battery" hidden>
+          <span class="setting__icon setting__icon--clock"><svg class="icon"><use href="#i-battery"></use></svg></span>
+          <div class="setting__main">
+            <div class="setting__title"><h3>电池优化</h3><span class="dot" id="setting-battery-dot"></span></div>
+            <p class="setting__desc" id="setting-battery-desc">加入白名单可减少被系统杀掉</p>
+          </div>
+          <button type="button" class="setting__action" id="setting-battery-btn">去设置</button>
+        </div>
+        <div class="card setting" id="setting-keepalive-card" hidden>
+          <span class="setting__icon setting__icon--bell"><svg class="icon"><use href="#i-shield"></use></svg></span>
+          <div class="setting__main">
+            <div class="setting__title"><h3>后台常驻服务</h3></div>
+            <p class="setting__desc">常驻通知栏，降低被系统杀掉的概率</p>
+          </div>
+          <button type="button" class="tiny-toggle" id="setting-keepalive">已关闭</button>
+        </div>
+
+        <div class="section-head"><h2>数据</h2></div>
+        <div class="card setting setting--static">
+          <span class="setting__icon setting__icon--sparkle"><svg class="icon"><use href="#i-sparkle"></use></svg></span>
+          <div class="setting__main">
+            <div class="setting__title"><h3>本地存储</h3></div>
+            <p class="setting__desc">提醒只保存在这台设备，不会上传</p>
+          </div>
+        </div>
+        <button type="button" class="btn btn--danger-ghost btn--block" id="setting-clear">清空全部提醒</button>
+        <p class="settings-version" id="setting-version">备忘提醒 1.3.1</p>
+      </section>
+    </div>
+
+    <nav class="tabbar" id="tabbar" aria-label="主导航">
+      <button type="button" class="tab is-active" data-view="today">
+        <span class="tab__icon"><svg class="icon"><use href="#i-sun"></use></svg></span>
+        <span class="tab__label">今日</span>
+        <span class="tab__badge" id="nav-badge" hidden>0</span>
+      </button>
+      <button type="button" class="tab" data-view="plans">
+        <span class="tab__icon"><svg class="icon"><use href="#i-layers"></use></svg></span>
+        <span class="tab__label">计划</span>
+      </button>
+      <button type="button" class="tab" data-view="calendar">
+        <span class="tab__icon"><svg class="icon"><use href="#i-calendar"></use></svg></span>
+        <span class="tab__label">日历</span>
+      </button>
+      <button type="button" class="tab" data-view="settings">
+        <span class="tab__icon"><svg class="icon"><use href="#i-sliders"></use></svg></span>
+        <span class="tab__label">设置</span>
+      </button>
+    </nav>
+
+    <button type="button" class="fab" id="fab" aria-label="快速添加提醒">
+      <svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>
+    </button>
+
+    <div class="overlay overlay--quick" id="quick-overlay" hidden>
+      <div class="quick-sheet" role="dialog" aria-modal="true" aria-label="快速添加提醒">
+        <div class="quick-sheet__grab"></div>
+        <form class="composer composer--sheet" id="quick-add-form" autocomplete="off">
+            <div class="composer__row">
+              <span class="composer__icon" aria-hidden="true"><svg class="icon"><use href="#i-plus"></use></svg></span>
+              <label class="composer__edit">
+                <span class="composer__ghost" id="quick-ghost" aria-hidden="true"></span>
+                <input
+                  class="composer__input"
+                  id="quick-add-input"
+                  type="text"
+                  maxlength="80"
+                  enterkeyhint="send"
+                  spellcheck="false"
+                  placeholder="添加一件事：明天 9 点交房租…"
+                  aria-label="快速添加提醒"
+                />
+              </label>
+              <button class="composer__send" id="quick-send" type="submit" aria-label="添加提醒" disabled>
+                <svg class="icon"><use href="#i-send"></use></svg>
+              </button>
+            </div>
+            <div class="composer__result" id="quick-result" hidden>
+              <span class="composer__when" id="quick-when">
+                <svg class="icon"><use href="#i-calendar"></use></svg>
+                <span class="composer__when-date" id="quick-when-date"></span>
+                <strong class="composer__when-time" id="quick-when-time"></strong>
+              </span>
+              <span class="composer__tags" id="quick-tags"></span>
+              <button type="button" class="composer__flag" id="quick-flag" data-priority="0" aria-label="设置紧急程度">
+                <svg class="icon"><use href="#i-flag"></use></svg><span id="quick-flag-label">普通</span>
+              </button>
+            </div>
+          </form>
+        <div class="quick-sheet__foot">
+          <span class="quick-sheet__tip">支持：明天 9 点 · 每周五 18:00 · 3 天后</span>
+          <button type="button" class="quick-sheet__more" id="quick-more">详细设置</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="overlay" id="editor-overlay" hidden>
+      <div class="sheet">
+        <div class="sheet__grab"></div>
+        <div class="sheet__head">
+          <h2 id="editor-title">新建提醒</h2>
+          <button type="button" class="icon-btn" id="editor-close" aria-label="关闭"><svg class="icon"><use href="#i-close"></use></svg></button>
+        </div>
+        <div class="sheet__body">
+          <input class="title-input" id="f-title" type="text" maxlength="60" placeholder="要做什么？" autocomplete="off" />
+          <input class="note-input" id="f-note" type="text" maxlength="120" placeholder="加个备注（可选）" autocomplete="off" />
+          <div class="repeat-options" id="repeat-options">
+            <button type="button" class="repeat-option is-active" data-repeat="once">一次</button>
+            <button type="button" class="repeat-option" data-repeat="daily">每天</button>
+            <button type="button" class="repeat-option" data-repeat="weekly">每周</button>
+            <button type="button" class="repeat-option" data-repeat="monthly">每月</button>
+          </div>
+          <div class="weekday-row" id="weekday-row" hidden>
+            <button type="button" class="weekday" data-weekday="1">一</button>
+            <button type="button" class="weekday" data-weekday="2">二</button>
+            <button type="button" class="weekday" data-weekday="3">三</button>
+            <button type="button" class="weekday" data-weekday="4">四</button>
+            <button type="button" class="weekday" data-weekday="5">五</button>
+            <button type="button" class="weekday" data-weekday="6">六</button>
+            <button type="button" class="weekday" data-weekday="0">日</button>
+          </div>
+          <div class="priority-row">
+            <span class="priority-row__label">紧急程度</span>
+            <div class="priority-options" id="priority-options">
+              <button type="button" class="priority-option is-active" data-priority="0">无</button>
+              <button type="button" class="priority-option" data-priority="1">低</button>
+              <button type="button" class="priority-option" data-priority="2">重要</button>
+              <button type="button" class="priority-option" data-priority="3">紧急</button>
+            </div>
+          </div>
+          <div class="schedule-row">
+            <button type="button" class="schedule-chip" id="pick-time">
+              <span class="schedule-chip__label">时间</span>
+              <b id="f-time-label">09:00</b>
+            </button>
+            <button type="button" class="schedule-chip" id="pick-date">
+              <span class="schedule-chip__label" id="pick-date-caption">日期</span>
+              <b id="f-date-label">今天</b>
+            </button>
+          </div>
+          <p class="form-hint" id="time-hint" hidden>不设时间只显示在当天，不会响铃提醒。</p>
+        </div>
+        <div class="sheet__foot">
+          <button type="button" class="btn btn--danger-ghost" id="delete-btn" hidden>删除</button>
+          <button type="button" class="btn btn--primary" id="save-btn">保存提醒</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="overlay" id="picker-overlay" hidden>
+      <div class="sheet sheet--picker">
+        <div class="sheet__grab"></div>
+        <div class="sheet__head">
+          <h2 id="picker-title">选择时间</h2>
+          <button type="button" class="icon-btn" id="picker-cancel-icon" aria-label="关闭"><svg class="icon"><use href="#i-close"></use></svg></button>
+        </div>
+        <button type="button" class="picker-clear" id="picker-clear" hidden>不设时间（只在当天显示，不提醒）</button>
+        <div class="wheels" id="wheels"></div>
+        <div class="sheet__foot">
+          <button type="button" class="btn" id="picker-cancel">取消</button>
+          <button type="button" class="btn btn--primary" id="picker-confirm">确定</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="overlay overlay--center" id="confirm-overlay" hidden>
+      <div class="dialog">
+        <h2 id="confirm-title">确认</h2>
+        <p id="confirm-body"></p>
+        <div class="dialog__actions">
+          <button type="button" class="btn" id="confirm-cancel">取消</button>
+          <button type="button" class="btn btn--danger" id="confirm-ok">删除</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="toasts" id="toasts" aria-live="polite"></div>
+
+    <svg class="sprite" aria-hidden="true" focusable="false">
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12" /></symbol>
+      <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6" /></symbol>
+      <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="3" /><path d="M16 2v4M8 2v4M3 10h18" /></symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></symbol>
+      <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></symbol>
+      <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 2 9 5-9 5-9-5 9-5Z" /><path d="m3 12 9 5 9-5" /><path d="m3 17 9 5 9-5" /></symbol>
+      <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M2 14h4M10 8h4M18 16h4" /></symbol>
+      <symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.7 21a2 2 0 0 1-3.4 0" /></symbol>
+      <symbol id="i-repeat" viewBox="0 0 24 24"><path d="m17 1 4 4-4 4" /><path d="M3 11V9a4 4 0 0 1 4-4h14" /><path d="m7 23-4-4 4-4" /><path d="M21 13v2a4 4 0 0 1-4 4H3" /></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6" /></symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" /><path d="m9 11 2 2 4-4" /></symbol>
+      <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z" /></symbol>
+      <symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4Z" /><path d="M22 2 11 13" /></symbol>
+      <symbol id="i-flag" viewBox="0 0 24 24"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1Z" /><path d="M4 22v-7" /></symbol>
+      <symbol id="i-battery" viewBox="0 0 24 24"><rect x="2" y="7" width="16" height="10" rx="2" /><path d="M22 11v2M6 11v2M10 11v2M14 11v2" /></symbol>
+      <symbol id="i-bell-off" viewBox="0 0 24 24"><path d="M13.7 21a2 2 0 0 1-3.4 0" /><path d="M18.6 13A17.9 17.9 0 0 0 18 8a6 6 0 0 0-9.3-5" /><path d="M6.3 6.3A5.9 5.9 0 0 0 6 8c0 7-3 9-3 9h14" /><path d="m2 2 20 20" /></symbol>
+    </svg>
+
+    <script type="module" src="src/app.js"></script>
+  </body>
+</html>
