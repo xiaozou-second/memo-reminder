@@ -17,6 +17,7 @@ import {
   isOverdueRow,
   pastDueItems,
   overdueDays,
+  isWorkdays,
 } from "../src/reminders.js";
 
 function reminder(overrides) {
@@ -291,4 +292,12 @@ test("overdueDays 计算已过期天数", () => {
   assert.equal(overdueDays("2026-12-04", now), 1);
   assert.equal(overdueDays("2026-11-30", now), 5);
   assert.equal(overdueDays("2026-12-06", now), 0);
+});
+
+test("工作日循环与展示", () => {
+  assert.equal(isWorkdays([1, 2, 3, 4, 5]), true);
+  assert.equal(isWorkdays([1, 3, 5]), false);
+  assert.equal(isWorkdays([]), false);
+  assert.equal(repeatLabel(reminder({ repeat: "weekly", weekdays: [1, 2, 3, 4, 5] })), "工作日");
+  assert.equal(repeatLabel(reminder({ repeat: "weekly", weekdays: [1, 3] })), "每周一、三");
 });

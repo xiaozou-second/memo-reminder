@@ -1,8 +1,8 @@
 // 应用状态、事件绑定与提醒调度
 
-import { WEEKDAY_LABELS, pad2, formatDate, parseDate, occursOn, dueNotifications, weekdayOf, sortedWeekdays, repeatLabel, occurrenceKey, isDone } from "./reminders.js";
+import { WEEKDAY_LABELS, pad2, formatDate, parseDate, occursOn, dueNotifications, weekdayOf, sortedWeekdays, repeatLabel, occurrenceKey, isDone, isWorkdays } from "./reminders.js";
 import { parseQuickAdd, describeQuickAdd } from "./quick-add.js";
-import { REPEAT_VALUES, createId, loadFired, loadItems, loadLocalSettings, pruneFired, saveFired, saveItems, saveLocalSettings } from "./store.js";
+import { REPEAT_VALUES, createId, loadFired, loadItems, loadLocalSettings, loadTheme, pruneFired, saveFired, saveItems, saveLocalSettings, saveTheme } from "./store.js";
 import { clearPendingCompletions, dismissNativeNotification, isNative, openNotificationSettings, readNativeSettings, readNativeStatus, readPendingCompletions, requestBatteryExemption, requestExactAlarmPermission, requestFullScreenPermission, requestNotificationPermission, requestOverlayPermission, saveNativeSettings, sendTestNotification, setNativeTheme, syncNativeAlarms, vibrate, webNotify } from "./native.js";
 import { askConfirm, closeConfirm, closeEditor, closePicker, closeQuickComposer, els, hideReminderBanner, isConfirmOpen, isEditorOpen, isPickerOpen, isQuickComposerOpen, openEditor, openPicker, openQuickComposer, render, renderForm, renderQuickAdd, renderReminderBanner, setView, toast } from "./ui.js";
 
@@ -32,6 +32,9 @@ const state = {
   calendar: { year: 0, month: 0, selectedDate: "" },
   lastDate: "",
   lastMinute: -1,
+  theme: "system",
+  doneOpen: false,
+  plansQuery: "",
   lastTickAt: 0,
   reminder: null,
   reminderQueue: [],
@@ -217,12 +220,28 @@ async function deleteEditing() {
     danger: true,
   });
   if (!confirmed) return;
+  const index = state.items.findIndex((candidate) => candidate.id === id);
   state.items = state.items.filter((candidate) => candidate.id !== id);
   clearReminderFor(id, null);
   persist();
   closeEditorState();
   syncAfterChange();
-  toast({ title: "已删除", tone: "muted", icon: "trash" });
+  toast({
+    title: "已删除",
+    body: item.title,
+    tone: "muted",
+    icon: "trash",
+    ttl: 5000,
+    action: {
+      label: "撤销",
+      onClick: () => {
+        state.items.splice(Math.max(0, Math.min(index, state.items.length)), 0, item);
+        persist();
+        syncAfterChange();
+        toast({ title: "已恢复", tone: "success", icon: "check" });
+      },
+    },
+  });
 }
 
 // 提醒被完成/删除后，清掉横幅、稍后队列里对应的那条
@@ -363,6 +382,35 @@ function goCalendarToday() {
   const now = new Date();
   state.calendar = { year: now.getFullYear(), month: now.getMonth(), selectedDate: formatDate(now) };
   renderAll();
+}
+
+const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
+
+function currentDark() {
+  if (state.theme === "dark") return true;
+  if (state.theme === "light") return false;
+  return darkQuery.matches;
+}
+
+function applyTheme() {
+  const dark = currentDark();
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content", dark ? "#0c0e18" : "#eef0f9");
+  setNativeTheme(dark);
+}
+
+function setTheme(theme) {
+  state.theme = theme === "light" || theme === "dark" ? theme : "system";
+  saveTheme(state.theme);
+  applyTheme();
+  renderAll();
+  vibrate(8);
+  toast({
+    title: state.theme === "dark" ? "已切换为深色" : state.theme === "light" ? "已切换为浅色" : "已跟随系统外观",
+    tone: "success",
+    icon: "check",
+  });
 }
 
 function refreshNativeSettings() {
@@ -909,6 +957,19 @@ function bindEvents() {
   els.todayList.addEventListener("click", handleTaskListClick);
   els.todayOverdue.addEventListener("click", handleTaskListClick);
   els.todayNotice.addEventListener("click", handleTodayNotice);
+  els.doneHead.addEventListener("click", () => {
+    state.doneOpen = !state.doneOpen;
+    renderAll();
+    vibrate(8);
+  });
+  els.plansSearch.addEventListener("input", () => {
+    state.plansQuery = els.plansSearch.value;
+    renderAll();
+  });
+  els.settingTheme.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-theme-mode]");
+    if (button) setTheme(button.dataset.themeMode);
+  });
   els.reminderDone.addEventListener("click", handleReminderDone);
   els.reminderSnooze.addEventListener("click", handleReminderSnooze);
   els.reminderClose.addEventListener("click", dismissReminder);
@@ -931,9 +992,16 @@ function bindEvents() {
   els.repeatOptions.addEventListener("click", (event) => {
     const button = event.target.closest("[data-repeat]");
     if (!button) return;
-    state.form.repeat = button.dataset.repeat;
-    if (state.form.repeat === "weekly" && state.form.weekdays.length === 0) {
-      state.form.weekdays = [weekdayOf(state.form.date || formatDate(new Date()))];
+    const mode = button.dataset.repeat;
+    if (mode === "workdays") {
+      state.form.repeat = "weekly";
+      state.form.weekdays = [1, 2, 3, 4, 5];
+    } else {
+      state.form.repeat = mode;
+      // 从「工作日」切回「每周」时给一个默认星期，避免还停留在工作日选中态
+      if (mode === "weekly" && (state.form.weekdays.length === 0 || isWorkdays(state.form.weekdays))) {
+        state.form.weekdays = [weekdayOf(state.form.date || formatDate(new Date()))];
+      }
     }
     renderForm(state, new Date());
   });
@@ -1032,13 +1100,17 @@ function init() {
   window.__onPermissionChange = window.__onNativePermission;
   if (synced > 0) toast({ title: "已同步 " + synced + " 条提醒完成", tone: "success", icon: "check" });
   window.__handleBack = handleBack;
-  const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
-  const applyTheme = function () {
-    setNativeTheme(darkQuery.matches);
+  window.__onNativeShortcut = function (name) {
+    if (name === "new") openQuickAddSheet();
+    else if (name === "today") switchView("today");
   };
+  state.theme = loadTheme();
   applyTheme();
-  if (darkQuery.addEventListener) darkQuery.addEventListener("change", applyTheme);
-  else if (darkQuery.addListener) darkQuery.addListener(applyTheme);
+  const onSystemThemeChange = function () {
+    if (state.theme === "system") applyTheme();
+  };
+  if (darkQuery.addEventListener) darkQuery.addEventListener("change", onSystemThemeChange);
+  else if (darkQuery.addListener) darkQuery.addListener(onSystemThemeChange);
 }
 
 init();

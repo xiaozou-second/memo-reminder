@@ -146,6 +146,12 @@ export function nextOccurrence(item, now, horizonDays) {
   return null;
 }
 
+// 周一到周五 → 工作日
+export function isWorkdays(weekdays) {
+  const days = Array.isArray(weekdays) ? weekdays : [];
+  return days.length === 5 && [1, 2, 3, 4, 5].every((day) => days.indexOf(day) !== -1);
+}
+
 // 去重并把星期日排在最后
 export function sortedWeekdays(weekdays) {
   const unique = [];
@@ -163,6 +169,7 @@ export function repeatLabel(item) {
       return "每天";
     case "weekly": {
       const days = item.weekdays && item.weekdays.length > 0 ? sortedWeekdays(item.weekdays) : [weekdayOf(item.date)];
+      if (isWorkdays(days)) return "工作日";
       return "每周" + days.map((day) => WEEKDAY_LABELS[day]).join("、");
     }
     case "monthly":

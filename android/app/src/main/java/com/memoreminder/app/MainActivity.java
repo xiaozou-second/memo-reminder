@@ -37,9 +37,11 @@ public class MainActivity extends Activity {
     private static final String PREFS = "memo_prefs";
     private static final String KEY_ASKED_NOTIFICATIONS = "asked_notifications";
     private static final int REQUEST_NOTIFICATIONS = 1001;
-    private static final String APP_VERSION = "1.3.3";
+    private static final String APP_VERSION = "1.3.4";
 
     private WebView webView;
+    private boolean pageLoaded = false;
+    private String pendingShortcut = null;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -57,6 +59,7 @@ public class MainActivity extends Activity {
             KeepAliveService.start(this);
         }
         webView.loadUrl("file:///android_asset/www/index.html");
+        handleShortcutIntent(getIntent());
         // 首次打开自动申请通知权限，避免用户没进设置就收不到到点提醒
         webView.postDelayed(new Runnable() {
             @Override
@@ -78,6 +81,12 @@ public class MainActivity extends Activity {
         settings.setMediaPlaybackRequiresUserGesture(false);
         webView.setBackgroundColor(Color.parseColor("#EEF0F9"));
         webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                pageLoaded = true;
+                deliverShortcut();
+            }
+
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
@@ -310,6 +319,36 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 处理桌面长按「新建提醒」快捷方式。 */
+    private void handleShortcutIntent(Intent intent) {
+        if (intent == null) return;
+        String action = intent.getAction();
+        if ("com.memoreminder.app.SHORTCUT_NEW".equals(action)) {
+            pendingShortcut = "new";
+            intent.setAction(null);
+            deliverShortcut();
+        }
+    }
+
+    private void deliverShortcut() {
+        if (pendingShortcut == null || !pageLoaded || webView == null) return;
+        final String name = pendingShortcut;
+        pendingShortcut = null;
+        webView.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                webView.evaluateJavascript("window.__onNativeShortcut && window.__onNativeShortcut('" + name + "')", null);
+            }
+        }, 300);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleShortcutIntent(intent);
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
@@ -476,6 +515,7 @@ public class MainActivity extends Activity {
                 @Override
                 public void run() {
                     applyTheme(dark);
+                    if (webView != null) webView.setBackgroundColor(Color.parseColor(dark ? "#0C0E18" : "#EEF0F9"));
                 }
             });
         }

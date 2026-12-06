@@ -13,4 +13,4 @@ Thumbs.db
 
 # 只提交最新 APK，旧版本留本地
 dist/*
-!dist/memo-reminder-v1.3.3.apk
+!dist/memo-reminder-v1.3.4.apk

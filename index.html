@@ -8,6 +8,15 @@
     <title>备忘提醒</title>
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="styles.css" />
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem("memo-reminders:theme:v1");
+          var dark = saved === "dark" || (saved !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+          document.documentElement.dataset.theme = dark ? "dark" : "light";
+        } catch (error) {}
+      })();
+    </script>
   </head>
   <body>
     <div class="reminder" id="reminder-banner" role="alert" hidden>
@@ -53,7 +62,7 @@
           </div>
         </header>
 
-        <div class="section-head">
+        <div class="section-head" id="today-main-head">
           <h2>今天的安排</h2>
           <span class="section-head__meta" id="today-count-label">0 件</span>
         </div>
@@ -63,6 +72,12 @@
           <span class="section-head__meta" id="overdue-count">0 件</span>
         </div>
         <ul class="task-list task-list--overdue" id="today-overdue"></ul>
+        <button type="button" class="section-head section-head--toggle" id="done-head" hidden>
+          <h2>已完成</h2>
+          <span class="section-head__meta" id="done-count">0 件</span>
+          <svg class="section-head__chevron icon" aria-hidden="true"><use href="#i-chevron"></use></svg>
+        </button>
+        <ul class="task-list task-list--done" id="today-done" hidden></ul>
         <div class="empty" id="today-empty" hidden>
           <div class="empty__art" aria-hidden="true">
             <span class="empty__blob empty__blob--a"></span>
@@ -79,6 +94,10 @@
           <h1>计划</h1>
           <p id="plans-sub">共 0 个提醒</p>
         </header>
+        <label class="search">
+          <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+          <input id="plans-search" type="search" placeholder="搜索标题或备注…" autocomplete="off" />
+        </label>
         <div class="filter-row" id="plans-filter">
           <button type="button" class="filter is-active" data-filter="all">全部</button>
           <button type="button" class="filter" data-filter="daily">每天</button>
@@ -93,8 +112,8 @@
             <span class="empty__blob empty__blob--b"></span>
             <span class="empty__icon"><svg class="icon"><use href="#i-layers"></use></svg></span>
           </div>
-          <h3>还没有提醒</h3>
-          <p>点右下角的 +，说一句话就能添加。</p>
+          <h3 id="plans-empty-title">还没有提醒</h3>
+          <p id="plans-empty-text">点右下角的 +，说一句话就能添加。</p>
         </div>
       </section>
 
@@ -195,6 +214,18 @@
             <button type="button" class="tiny-toggle" id="setting-sound">跟随系统</button>
           </div>
         </div>
+        <div class="section-head"><h2>外观</h2></div>
+        <div class="card block-card">
+          <div class="block-card__head">
+            <h3>主题</h3>
+            <span class="block-card__value" id="setting-theme-value">跟随系统</span>
+          </div>
+          <div class="segmented" id="setting-theme">
+            <button type="button" class="segmented__item is-active" data-theme-mode="system">跟随系统</button>
+            <button type="button" class="segmented__item" data-theme-mode="light">浅色</button>
+            <button type="button" class="segmented__item" data-theme-mode="dark">深色</button>
+          </div>
+        </div>
         <div class="card setting" id="setting-fullscreen" hidden>
           <span class="setting__icon setting__icon--shield"><svg class="icon"><use href="#i-bell"></use></svg></span>
           <div class="setting__main">
@@ -237,7 +268,7 @@
           </div>
         </div>
         <button type="button" class="btn btn--danger-ghost btn--block" id="setting-clear">清空全部提醒</button>
-        <p class="settings-version" id="setting-version">备忘提醒 1.3.3</p>
+        <p class="settings-version" id="setting-version">备忘提醒 1.3.4</p>
       </section>
     </div>
 
@@ -321,6 +352,7 @@
             <button type="button" class="repeat-option is-active" data-repeat="once">一次</button>
             <button type="button" class="repeat-option" data-repeat="daily">每天</button>
             <button type="button" class="repeat-option" data-repeat="weekly">每周</button>
+            <button type="button" class="repeat-option" data-repeat="workdays">工作日</button>
             <button type="button" class="repeat-option" data-repeat="monthly">每月</button>
           </div>
           <div class="weekday-row" id="weekday-row" hidden>
@@ -407,6 +439,7 @@
       <symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4Z" /><path d="M22 2 11 13" /></symbol>
       <symbol id="i-flag" viewBox="0 0 24 24"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1Z" /><path d="M4 22v-7" /></symbol>
       <symbol id="i-battery" viewBox="0 0 24 24"><rect x="2" y="7" width="16" height="10" rx="2" /><path d="M22 11v2M6 11v2M10 11v2M14 11v2" /></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></symbol>
       <symbol id="i-bell-off" viewBox="0 0 24 24"><path d="M13.7 21a2 2 0 0 1-3.4 0" /><path d="M18.6 13A17.9 17.9 0 0 0 18 8a6 6 0 0 0-9.3-5" /><path d="M6.3 6.3A5.9 5.9 0 0 0 6 8c0 7-3 9-3 9h14" /><path d="m2 2 20 20" /></symbol>
     </svg>
 

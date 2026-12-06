@@ -528,3 +528,24 @@ test("不存在的月日（2月30日）落到当月最后一天", () => {
   assert.equal(parsed.date, "2027-02-28");
   assert.equal(parsed.title, "检查");
 });
+
+test("每工作日按周一至周五循环", () => {
+  const parsed = parseQuickAdd("每个工作日 18:00 打卡", NOW);
+  assert.equal(parsed.repeat, "weekly");
+  assert.deepEqual(parsed.weekdays, [1, 2, 3, 4, 5]);
+  assert.equal(parsed.time, "18:00");
+  assert.equal(parsed.date, "2026-12-07");
+  assert.equal(parsed.title, "打卡");
+  assert.ok(describeQuickAdd(parsed, NOW).includes("工作日"));
+});
+
+test("下个工作日跳过周末", () => {
+  const saturday = new Date(2026, 11, 5, 12, 0);
+  const parsed = parseQuickAdd("下个工作日 9点 面试", saturday);
+  assert.equal(parsed.date, "2026-12-07");
+  assert.equal(parsed.time, "09:00");
+  assert.equal(parsed.title, "面试");
+  const friday = new Date(2026, 11, 4, 12, 0);
+  const monday = parseQuickAdd("下个工作日 开会", friday);
+  assert.equal(monday.date, "2026-12-07");
+});

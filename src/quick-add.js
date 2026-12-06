@@ -227,7 +227,10 @@ export function parseQuickAdd(rawText, now) {
   let autoTime = "";
 
   // 循环规则
-  if (takeMatch(state, /每(?:个)?周末/, "repeat")) {
+  if (takeMatch(state, /每(?:个)?工作日/, "repeat")) {
+    repeat = "weekly";
+    weekdays = [1, 2, 3, 4, 5];
+  } else if (takeMatch(state, /每(?:个)?周末/, "repeat")) {
     repeat = "weekly";
     weekdays = [0, 6];
   } else {
@@ -338,6 +341,14 @@ export function parseQuickAdd(rawText, now) {
       const monday = startOfWeek(today);
       monday.setDate(monday.getDate() + 7 + (target === 0 ? 6 : target - 1));
       dateStr = formatDate(monday);
+    }
+  }
+  if (!dateStr) {
+    const nextWorkday = takeMatch(state, /下(?:个|一个)工作日/, "date");
+    if (nextWorkday) {
+      let cursor = addDays(today, 1);
+      while (cursor.getDay() === 0 || cursor.getDay() === 6) cursor = addDays(cursor, 1);
+      dateStr = formatDate(cursor);
     }
   }
   if (!dateStr) {

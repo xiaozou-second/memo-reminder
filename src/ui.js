@@ -1,6 +1,6 @@
 // 界面渲染与通用弹层组件
 
-import { WEEKDAY_LABELS, formatDate, dueAt, friendlyDate, repeatLabel, todayItems, nextOccurrence, isDone, occursOn, hasTime, isOverdueRow, pastDueItems, overdueDays, pad2 } from "./reminders.js";
+import { WEEKDAY_LABELS, formatDate, dueAt, friendlyDate, repeatLabel, todayItems, nextOccurrence, isDone, occursOn, hasTime, isOverdueRow, isWorkdays, pastDueItems, overdueDays, pad2 } from "./reminders.js";
 import { PRIORITY_LABELS } from "./quick-add.js";
 
 export const els = {
@@ -17,6 +17,7 @@ export const els = {
   todaySummary: document.getElementById("today-summary"),
   todayHint: document.getElementById("today-hint"),
   todayCountLabel: document.getElementById("today-count-label"),
+  todayMainHead: document.getElementById("today-main-head"),
   todayList: document.getElementById("today-list"),
   todayEmpty: document.getElementById("today-empty"),
   todayNotice: document.getElementById("today-notice"),
@@ -25,6 +26,14 @@ export const els = {
   overdueHead: document.getElementById("overdue-head"),
   overdueCount: document.getElementById("overdue-count"),
   todayOverdue: document.getElementById("today-overdue"),
+  doneHead: document.getElementById("done-head"),
+  doneCount: document.getElementById("done-count"),
+  todayDone: document.getElementById("today-done"),
+  plansSearch: document.getElementById("plans-search"),
+  plansEmptyTitle: document.getElementById("plans-empty-title"),
+  plansEmptyText: document.getElementById("plans-empty-text"),
+  settingTheme: document.getElementById("setting-theme"),
+  settingThemeValue: document.getElementById("setting-theme-value"),
   reminderBanner: document.getElementById("reminder-banner"),
   reminderTitle: document.getElementById("reminder-title"),
   reminderMeta: document.getElementById("reminder-meta"),
@@ -299,8 +308,9 @@ function renderToday(state, now, precomputedRows) {
   const total = rows.length;
   const done = rows.filter((row) => row.done).length;
   const pending = total - done;
+  const doneRows = rows.filter((row) => row.done);
   const todayOverdue = rows.filter((row) => isOverdueRow(row, now));
-  const upcoming = rows.filter((row) => !isOverdueRow(row, now));
+  const upcoming = rows.filter((row) => !row.done && !isOverdueRow(row, now));
   const overdueRows = todayOverdue.concat(pastDueItems(state.items, now));
   updateRing(done, total);
   // pending 已经包含今天到点的那部分，往期过期要单独算，避免重复计数
@@ -312,20 +322,36 @@ function renderToday(state, now, precomputedRows) {
   else if (pending === 0) summary = "今天的安排都完成了，还有 " + overdueRows.length + " 件过期";
   else summary = "还有 " + pending + " 件事要做" + (pastOverdue > 0 ? " · " + pastOverdue + " 件已过期" : "");
   setText(els.todaySummary, summary);
+  // 顶部提示优先展示「下一件」，比固定文案更有用
+  const timedNext = upcoming.filter((row) => row.due && row.due > now).sort((a, b) => a.due - b.due)[0];
+  const nextRow = timedNext || upcoming.find((row) => !row.due);
   let hint;
   if (overdueRows.length > 0) hint = "过期提醒在下方，也可以补完成或改时间";
   else if (total === 0) hint = "点右下角 +，试试「明天 9 点交房租」";
-  else hint = "按时间顺序完成它们吧";
+  else if (pending === 0) hint = "需要回顾时，点开下方「已完成」";
+  else if (nextRow) {
+    const when = nextRow.due ? nextRow.item.time : "全天";
+    const left = nextRow.due && nextRow.due > now ? timeLeftLabel(nextRow.due, now) : "";
+    hint = "下一件：" + when + " " + nextRow.item.title + (left ? " · " + left : "");
+  } else hint = "按时间顺序完成它们吧";
   setText(els.todayHint, hint);
   setText(els.todayCountLabel, total + " 件");
   const empty = total === 0 && overdueRows.length === 0;
   setHidden(els.todayEmpty, !empty);
+  setHidden(els.todayMainHead, upcoming.length === 0);
   setHidden(els.todayList, upcoming.length === 0);
   setHtml(els.todayList, upcoming.map((row) => taskRow(row, now, { relative: true })).join(""));
   setHidden(els.overdueHead, overdueRows.length === 0);
   setHidden(els.todayOverdue, overdueRows.length === 0);
   setText(els.overdueCount, overdueRows.length + " 件");
   setHtml(els.todayOverdue, overdueRows.map((row) => taskRow(row, now, { relative: false })).join(""));
+  // 已完成收进可折叠分组，默认收起，减少今日页干扰
+  setHidden(els.doneHead, doneRows.length === 0);
+  setText(els.doneCount, doneRows.length + " 件");
+  els.doneHead.classList.toggle("is-open", Boolean(state.doneOpen));
+  const showDone = Boolean(state.doneOpen) && doneRows.length > 0;
+  setHidden(els.todayDone, !showDone);
+  setHtml(els.todayDone, showDone ? doneRows.map((row) => taskRow(row, now, { relative: true })).join("") : "");
   renderTodayNotice(state, now);
 }
 
@@ -421,11 +447,23 @@ function planCard(row) {
 
 function renderPlans(state, now) {
   const filter = state.plansFilter || "all";
-  const items = state.items.filter((item) => (filter === "all" ? true : item.repeat === filter));
-  setText(els.plansSub, state.items.length === 0 ? "还没有提醒" : "共 " + state.items.length + " 个提醒");
+  const query = String(state.plansQuery || "").trim().toLowerCase();
+  const filtered = state.items.filter((item) => (filter === "all" ? true : item.repeat === filter));
+  const items = filtered.filter((item) => {
+    if (!query) return true;
+    const haystack = (item.title + " " + String(item.note || "")).toLowerCase();
+    return haystack.indexOf(query) !== -1;
+  });
+  setText(
+    els.plansSub,
+    state.items.length === 0 ? "还没有提醒" : query ? "匹配 " + items.length + " 个提醒" : "共 " + state.items.length + " 个提醒"
+  );
   els.plansFilter.querySelectorAll("[data-filter]").forEach((button) => {
     button.classList.toggle("is-active", button.dataset.filter === filter);
   });
+  const emptyAll = state.items.length === 0;
+  setText(els.plansEmptyTitle, emptyAll ? "还没有提醒" : "没有匹配的提醒");
+  setText(els.plansEmptyText, emptyAll ? "点右下角的 +，说一句话就能添加。" : "换个关键词或筛选条件试试。");
   setHidden(els.plansEmpty, items.length !== 0);
   setHidden(els.plansList, items.length === 0);
   if (items.length === 0) {
@@ -500,7 +538,7 @@ function renderSettings(state) {
     els.settingExactDesc.textContent = exactOk ? "已允许精确闹钟，到点更准时" : "未允许精确闹钟，系统省电时可能延迟";
     els.settingExactBtn.textContent = exactOk ? "已允许" : "去授权";
     els.settingScheduled.textContent = (Number(status.scheduled) || state.scheduledCount || 0) + " 条 · 覆盖未来 31 天";
-    els.settingVersion.textContent = "备忘提醒 1.3.3 · Android" + (status.api ? " · API " + status.api : "");
+    els.settingVersion.textContent = "备忘提醒 1.3.4 · Android" + (status.api ? " · API " + status.api : "");
   } else {
     const supported = "Notification" in window;
     const permission = supported ? Notification.permission : "unsupported";
@@ -514,7 +552,7 @@ function renderSettings(state) {
     els.settingNotifyBtn.textContent = granted ? "已开启" : "开启";
     els.settingExact.hidden = true;
     els.settingScheduled.textContent = "网页预览不排系统通知";
-    els.settingVersion.textContent = "备忘提醒 1.3.3 · 网页预览";
+    els.settingVersion.textContent = "备忘提醒 1.3.4 · 网页预览";
   }
 }
 
@@ -538,7 +576,13 @@ export function renderForm(state, now) {
   els.pickDateCaption.textContent = state.form.repeat === "once" ? "日期" : "开始日期";
   els.weekdayRow.hidden = state.form.repeat !== "weekly";
   els.repeatOptions.querySelectorAll("[data-repeat]").forEach((button) => {
-    button.classList.toggle("is-active", button.dataset.repeat === state.form.repeat);
+    const mode = button.dataset.repeat;
+    const weekdays = state.form.weekdays || [];
+    let active;
+    if (mode === "workdays") active = state.form.repeat === "weekly" && isWorkdays(weekdays);
+    else if (mode === "weekly") active = state.form.repeat === "weekly" && !isWorkdays(weekdays);
+    else active = state.form.repeat === mode;
+    button.classList.toggle("is-active", active);
   });
   els.weekdayRow.querySelectorAll("[data-weekday]").forEach((button) => {
     button.classList.toggle("is-active", state.form.weekdays.indexOf(Number(button.dataset.weekday)) !== -1);
@@ -640,6 +684,11 @@ function renderReminderSettings(state) {
   els.settingOverlayDot.className = "dot" + (overlay ? " is-on" : " is-off");
   els.settingOverlayDesc.textContent = overlay ? "已允许，亮屏时也会弹出提醒界面" : "未允许，亮屏时只能收到通知";
   els.settingOverlayBtn.textContent = overlay ? "已允许" : "去授权";
+  const theme = state.theme === "dark" || state.theme === "light" ? state.theme : "system";
+  els.settingThemeValue.textContent = theme === "dark" ? "深色" : theme === "light" ? "浅色" : "跟随系统";
+  els.settingTheme.querySelectorAll("[data-theme-mode]").forEach((button) => {
+    button.classList.toggle("is-active", button.dataset.themeMode === theme);
+  });
 }
 
 // 只渲染当前可见视图，避免每次操作都重排 42 格日历和全部列表
@@ -872,9 +921,18 @@ export function toast(options) {
   node.className = "toast toast--" + (options.tone || "info");
   node.innerHTML =
     '<span class="toast__icon">' + icon(options.icon || "bell") + "</span>" +
-    '<div class="toast__text"><p class="toast__title"></p>' + (options.body ? '<p class="toast__body"></p>' : "") + "</div>";
+    '<div class="toast__text"><p class="toast__title"></p>' + (options.body ? '<p class="toast__body"></p>' : "") + "</div>" +
+    (options.action && options.action.label ? '<button type="button" class="toast__action"></button>' : "");
   node.querySelector(".toast__title").textContent = options.title || "";
   if (options.body) node.querySelector(".toast__body").textContent = options.body;
+  if (options.action && options.action.label) {
+    const actionButton = node.querySelector(".toast__action");
+    actionButton.textContent = options.action.label;
+    actionButton.addEventListener("click", () => {
+      dismissToast(node);
+      if (typeof options.action.onClick === "function") options.action.onClick();
+    });
+  }
   els.toasts.appendChild(node);
   window.requestAnimationFrame(() => node.classList.add("is-visible"));
   window.setTimeout(() => dismissToast(node), options.ttl || 3200);

@@ -91,6 +91,25 @@ export function loadFired() {
   }
 }
 
+export const THEME_KEY = "memo-reminders:theme:v1";
+
+export function loadTheme() {
+  try {
+    const value = window.localStorage.getItem(THEME_KEY);
+    return value === "light" || value === "dark" ? value : "system";
+  } catch (error) {
+    return "system";
+  }
+}
+
+export function saveTheme(value) {
+  try {
+    window.localStorage.setItem(THEME_KEY, value);
+  } catch (error) {
+    // 忽略存储失败
+  }
+}
+
 export const SETTINGS_KEY = "memo-reminders:settings:v1";
 
 export function loadLocalSettings() {

@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const android = join(root, "android");
 const dist = join(root, "dist");
-const versionName = "1.3.3";
+const versionName = "1.3.4";
 const targetName = "memo-reminder-v" + versionName + ".apk";
 const legacyName = "memo-reminder-v1.2.0.apk";
 const legacyBaselineBytes = 128781;
