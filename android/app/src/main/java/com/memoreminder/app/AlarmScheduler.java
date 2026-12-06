@@ -98,6 +98,7 @@ public final class AlarmScheduler {
         intent.putExtra(EXTRA_KEY, "test-" + at);
         intent.putExtra(EXTRA_ID, TEST_NOTIFICATION_ID);
         intent.putExtra(EXTRA_REQUEST_CODE, TEST_REQUEST_CODE);
+        intent.putExtra(AlarmReceiver.EXTRA_FORCE_POPUP, true);
         return schedulePending(context, intent, TEST_REQUEST_CODE, at);
     }
 
@@ -192,7 +193,8 @@ public final class AlarmScheduler {
      * 不会被 sync 的 cancelAll 误取消。
      */
     public static synchronized boolean scheduleSnooze(Context context, int notificationId,
-                                                      String title, String body, String time, long delayMs) {
+                                                      String title, String body, String time, long delayMs,
+                                                      String key) {
         long at = System.currentTimeMillis() + Math.max(60000L, delayMs);
         int requestCode = SNOOZE_REQUEST_BASE + ((notificationId & 0x7fffffff) % SNOOZE_REQUEST_RANGE);
         Intent intent = new Intent(context, AlarmReceiver.class);
@@ -201,7 +203,7 @@ public final class AlarmScheduler {
         intent.putExtra(EXTRA_BODY, body == null ? "" : body);
         intent.putExtra(EXTRA_TIME, time == null ? "" : time);
         intent.putExtra(EXTRA_AT, at);
-        intent.putExtra(EXTRA_KEY, "snooze-" + notificationId);
+        intent.putExtra(EXTRA_KEY, key == null || key.isEmpty() ? "snooze-" + notificationId : key);
         intent.putExtra(EXTRA_ID, notificationId);
         intent.putExtra(EXTRA_REQUEST_CODE, requestCode);
         Log.d(TAG, "snooze at " + at + " requestCode=" + requestCode);

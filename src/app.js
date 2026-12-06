@@ -3,7 +3,7 @@
 import { WEEKDAY_LABELS, pad2, formatDate, parseDate, occursOn, dueNotifications, weekdayOf, sortedWeekdays, repeatLabel, occurrenceKey, isDone } from "./reminders.js";
 import { parseQuickAdd, describeQuickAdd } from "./quick-add.js";
 import { REPEAT_VALUES, createId, loadFired, loadItems, loadLocalSettings, pruneFired, saveFired, saveItems, saveLocalSettings } from "./store.js";
-import { isNative, openNotificationSettings, readNativeSettings, readNativeStatus, requestBatteryExemption, requestExactAlarmPermission, requestFullScreenPermission, requestNotificationPermission, saveNativeSettings, sendTestNotification, setNativeTheme, syncNativeAlarms, vibrate, webNotify } from "./native.js";
+import { clearPendingCompletions, dismissNativeNotification, isNative, openNotificationSettings, readNativeSettings, readNativeStatus, readPendingCompletions, requestBatteryExemption, requestExactAlarmPermission, requestFullScreenPermission, requestNotificationPermission, requestOverlayPermission, saveNativeSettings, sendTestNotification, setNativeTheme, syncNativeAlarms, vibrate, webNotify } from "./native.js";
 import { askConfirm, closeConfirm, closeEditor, closePicker, closeQuickComposer, els, hideReminderBanner, isConfirmOpen, isEditorOpen, isPickerOpen, isQuickComposerOpen, openEditor, openPicker, openQuickComposer, render, renderForm, renderQuickAdd, renderReminderBanner, setView, toast } from "./ui.js";
 
 const SETTINGS_DEFAULTS = {
@@ -56,6 +56,30 @@ function refreshAlarms() {
   if (!isNative()) return;
   state.scheduledCount = syncNativeAlarms(state.items, new Date());
   state.nativeStatus = readNativeStatus();
+}
+
+// 通知 / 弹窗里点了「完成」：原生侧先记一份，打开 App 时写回对应日期的完成记录
+function applyPendingCompletions() {
+  if (!isNative()) return 0;
+  const keys = readPendingCompletions();
+  if (!keys.length) return 0;
+  let applied = 0;
+  keys.forEach((key) => {
+    const at = String(key).indexOf("@");
+    if (at <= 0) return;
+    const id = String(key).slice(0, at);
+    const date = String(key).slice(at + 1);
+    const item = findItem(id);
+    if (!item || !occursOn(item, date)) return;
+    if (!item.completions) item.completions = {};
+    if (item.completions[date]) return;
+    item.completions[date] = new Date().toISOString();
+    clearReminderFor(id, date);
+    applied += 1;
+  });
+  clearPendingCompletions();
+  if (applied > 0) persist();
+  return applied;
 }
 
 // 先让页面画出结果，再走 JS 桥同步系统闹钟，避免点按卡顿
@@ -372,11 +396,23 @@ function handleModeChange(mode) {
     return;
   }
   applySettings({ mode: mode === "fullscreen" ? "fullscreen" : "notification" });
+  const fullscreen = mode === "fullscreen";
   toast({
-    title: mode === "fullscreen" ? "已开启全屏弹窗提醒" : "已切换为系统通知",
+    title: fullscreen ? "已开启弹窗提醒" : "已切换为系统通知",
+    body: fullscreen ? "亮屏时会弹出提醒界面，锁屏时全屏弹出" : "只在通知栏提醒，不再弹出界面",
     tone: "success",
     icon: "check",
   });
+  if (fullscreen && !state.settings.overlay) {
+    askConfirm({
+      title: "允许亮屏弹窗？",
+      body: "需要在系统设置里允许「显示在其他应用上层」，允许后手机亮屏、不在 App 内也会弹出提醒界面。",
+      okText: "去授权",
+      danger: false,
+    }).then((confirmed) => {
+      if (confirmed) handleOverlayAction();
+    });
+  }
 }
 
 function handleVibrationChange(value) {
@@ -434,6 +470,21 @@ function handleFullScreenAction() {
   }, 1500);
 }
 
+function handleOverlayAction() {
+  if (!isNative()) return;
+  if (state.settings.overlay) {
+    toast({ title: "已允许后台弹窗", tone: "success", icon: "check" });
+    return;
+  }
+  requestOverlayPermission();
+  toast({ title: "请允许「显示在其他应用上层」", body: "允许后手机亮屏、不在 App 内也能弹出提醒", tone: "info" });
+  window.setTimeout(() => {
+    state.nativeStatus = readNativeStatus();
+    refreshNativeSettings();
+    renderAll();
+  }, 1600);
+}
+
 function handleNotifyAction() {
   if (isNative()) {
     if (state.nativeStatus.notifications === "granted") {
@@ -476,6 +527,10 @@ function handleTodayNotice() {
     handleNotifyAction();
     return;
   }
+  if (kind === "overlay") {
+    handleOverlayAction();
+    return;
+  }
   if (kind === "exact") {
     handleExactAction();
     return;
@@ -501,9 +556,10 @@ function handleTestReminder() {
       return;
     }
     const scheduled = sendTestNotification();
+    const popup = state.settings && state.settings.mode === "fullscreen";
     toast({
       title: scheduled ? "已排测试提醒" : "排程失败",
-      body: scheduled ? "5 秒后应收到一条通知" : "请先在设置里允许通知权限",
+      body: scheduled ? (popup ? "5 秒后会弹出提醒界面，可点「完成 / 稍后」" : "5 秒后应收到一条通知") : "请先在设置里允许通知权限",
       tone: scheduled ? "success" : "warn",
       icon: "bell",
     });
@@ -640,6 +696,8 @@ function showNextReminder() {
 }
 
 function dismissReminder() {
+  const reminder = state.reminder;
+  if (reminder) dismissNativeNotification(reminder.key || reminder.item.id + "@" + reminder.date);
   state.reminder = null;
   hideReminderBanner();
   window.setTimeout(showNextReminder, 280);
@@ -725,6 +783,7 @@ function stopTicker() {
 function handleResume() {
   state.nativeStatus = readNativeStatus();
   refreshNativeSettings();
+  const synced = applyPendingCompletions();
   refreshAlarms();
   const now = Date.now();
   const since = state.lastTickAt ? now - state.lastTickAt : 0;
@@ -732,6 +791,10 @@ function handleResume() {
   tick(grace);
   if (state.reminder && isDone(state.reminder.item, state.reminder.date)) dismissReminder();
   renderAll();
+  if (synced > 0) {
+    refreshAlarms();
+    toast({ title: "已同步 " + synced + " 条提醒完成", tone: "success", icon: "check" });
+  }
 }
 
 function handleBack() {
@@ -912,6 +975,7 @@ function bindEvents() {
   els.settingKeepalive.addEventListener("click", toggleKeepAlive);
   els.settingBatteryBtn.addEventListener("click", handleBatteryAction);
   els.settingFullscreenBtn.addEventListener("click", handleFullScreenAction);
+  els.settingOverlayBtn.addEventListener("click", handleOverlayAction);
   els.calPrev.addEventListener("click", () => shiftCalendarMonth(-1));
   els.calNext.addEventListener("click", () => shiftCalendarMonth(1));
   els.calToday.addEventListener("click", goCalendarToday);
@@ -944,6 +1008,7 @@ function bindEvents() {
 
 function init() {
   state.items = loadItems();
+  const synced = applyPendingCompletions();
   state.fired = loadFired();
   state.form.time = "";
   state.form.date = formatDate(new Date());
@@ -965,6 +1030,7 @@ function init() {
     renderAll();
   };
   window.__onPermissionChange = window.__onNativePermission;
+  if (synced > 0) toast({ title: "已同步 " + synced + " 条提醒完成", tone: "success", icon: "check" });
   window.__handleBack = handleBack;
   const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
   const applyTheme = function () {

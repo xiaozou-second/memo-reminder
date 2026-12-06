@@ -66,6 +66,10 @@ export const els = {
   settingFullscreenDot: document.getElementById("setting-fullscreen-dot"),
   settingFullscreenDesc: document.getElementById("setting-fullscreen-desc"),
   settingFullscreenBtn: document.getElementById("setting-fullscreen-btn"),
+  settingOverlay: document.getElementById("setting-overlay"),
+  settingOverlayDot: document.getElementById("setting-overlay-dot"),
+  settingOverlayDesc: document.getElementById("setting-overlay-desc"),
+  settingOverlayBtn: document.getElementById("setting-overlay-btn"),
   settingBattery: document.getElementById("setting-battery"),
   settingBatteryDot: document.getElementById("setting-battery-dot"),
   settingBatteryDesc: document.getElementById("setting-battery-desc"),
@@ -267,6 +271,10 @@ function renderTodayNotice(state, now) {
       text = "系统提醒还没排上，点什么都没响多半是这里";
       action = "重排";
       kind = "resync";
+    } else if (state.settings && state.settings.mode === "fullscreen" && !state.settings.overlay) {
+      text = "亮屏弹窗需要「悬浮窗」权限，否则亮屏时只能收到通知";
+      action = "去授权";
+      kind = "overlay";
     } else if (status.exact === "denied") {
       text = "未允许精确闹钟，省电模式下提醒可能晚几分钟";
       action = "去授权";
@@ -492,7 +500,7 @@ function renderSettings(state) {
     els.settingExactDesc.textContent = exactOk ? "已允许精确闹钟，到点更准时" : "未允许精确闹钟，系统省电时可能延迟";
     els.settingExactBtn.textContent = exactOk ? "已允许" : "去授权";
     els.settingScheduled.textContent = (Number(status.scheduled) || state.scheduledCount || 0) + " 条 · 覆盖未来 31 天";
-    els.settingVersion.textContent = "备忘提醒 1.3.2 · Android" + (status.api ? " · API " + status.api : "");
+    els.settingVersion.textContent = "备忘提醒 1.3.3 · Android" + (status.api ? " · API " + status.api : "");
   } else {
     const supported = "Notification" in window;
     const permission = supported ? Notification.permission : "unsupported";
@@ -506,7 +514,7 @@ function renderSettings(state) {
     els.settingNotifyBtn.textContent = granted ? "已开启" : "开启";
     els.settingExact.hidden = true;
     els.settingScheduled.textContent = "网页预览不排系统通知";
-    els.settingVersion.textContent = "备忘提醒 1.3.2 · 网页预览";
+    els.settingVersion.textContent = "备忘提醒 1.3.3 · 网页预览";
   }
 }
 
@@ -606,7 +614,7 @@ function renderReminderSettings(state) {
   els.settingMode.querySelectorAll("[data-mode]").forEach((button) => {
     button.classList.toggle("is-active", button.dataset.mode === mode);
   });
-  els.settingModeValue.textContent = mode === "fullscreen" ? "全屏弹窗" : "系统通知";
+  els.settingModeValue.textContent = mode === "fullscreen" ? "弹窗提醒" : "系统通知";
   const vibration = typeof settings.vibrationMs === "number" ? settings.vibrationMs : 1200;
   els.settingVibration.querySelectorAll("[data-vibration]").forEach((button) => {
     button.classList.toggle("is-active", Number(button.dataset.vibration) === vibration);
@@ -627,6 +635,11 @@ function renderReminderSettings(state) {
   els.settingFullscreenDot.className = "dot" + (fullscreenAllowed ? " is-on" : " is-off");
   els.settingFullscreenDesc.textContent = fullscreenAllowed ? "已允许全屏通知" : "被系统拒绝，弹窗会退化为通知";
   els.settingFullscreenBtn.textContent = fullscreenAllowed ? "已允许" : "去授权";
+  els.settingOverlay.hidden = !native;
+  const overlay = Boolean(settings.overlay);
+  els.settingOverlayDot.className = "dot" + (overlay ? " is-on" : " is-off");
+  els.settingOverlayDesc.textContent = overlay ? "已允许，亮屏时也会弹出提醒界面" : "未允许，亮屏时只能收到通知";
+  els.settingOverlayBtn.textContent = overlay ? "已允许" : "去授权";
 }
 
 // 只渲染当前可见视图，避免每次操作都重排 42 格日历和全部列表

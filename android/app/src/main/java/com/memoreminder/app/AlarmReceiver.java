@@ -1,5 +1,7 @@
 package com.memoreminder.app;
 
+import android.app.ActivityManager;
+import android.app.KeyguardManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -10,8 +12,11 @@ import android.content.Intent;
 import android.media.AudioAttributes;
 import android.net.Uri;
 import android.os.Build;
+import android.os.PowerManager;
 import android.provider.Settings;
 import android.util.Log;
+
+import java.util.List;
 
 public class AlarmReceiver extends BroadcastReceiver {
     public static final String CHANNEL_ID = "reminders_v2";
@@ -19,6 +24,8 @@ public class AlarmReceiver extends BroadcastReceiver {
     public static final String CHANNEL_SILENT_ID = "reminders_silent_v2";
     public static final String CHANNEL_VIBRATE_ID = "reminders_vibrate_v2";
     public static final String ACTION_SNOOZE = "com.memoreminder.app.SNOOZE";
+    public static final String ACTION_COMPLETE = "com.memoreminder.app.COMPLETE";
+    public static final String EXTRA_FORCE_POPUP = "force_popup";
     private static final long SNOOZE_DELAY_MS = 5L * 60L * 1000L;
 
     @Override
@@ -29,13 +36,22 @@ public class AlarmReceiver extends BroadcastReceiver {
         String time = intent.getStringExtra(AlarmScheduler.EXTRA_TIME);
         long at = intent.getLongExtra(AlarmScheduler.EXTRA_AT, System.currentTimeMillis());
         int notificationId = intent.getIntExtra(AlarmScheduler.EXTRA_ID, 1);
+        String key = intent.getStringExtra(AlarmScheduler.EXTRA_KEY);
         if (title == null || title.isEmpty()) title = "备忘提醒";
         if (body == null) body = "";
         if (time == null) time = "";
+        if (key == null) key = "";
 
         NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        // 通知上的「稍后 5 分钟」
         if (ACTION_SNOOZE.equals(intent.getAction())) {
-            AlarmScheduler.scheduleSnooze(context, notificationId, title, body, time, SNOOZE_DELAY_MS);
+            AlarmScheduler.scheduleSnooze(context, notificationId, title, body, time, SNOOZE_DELAY_MS, key);
+            if (manager != null) manager.cancel(notificationId);
+            return;
+        }
+        // 通知 / 弹窗 / 通知栏按钮上的「完成」：先记在原生侧，下次打开 App 时同步给页面
+        if (ACTION_COMPLETE.equals(intent.getAction())) {
+            ReminderState.recordCompletion(context, key);
             if (manager != null) manager.cancel(notificationId);
             return;
         }
@@ -44,10 +60,22 @@ public class AlarmReceiver extends BroadcastReceiver {
         ReminderSettings settings = ReminderSettings.load(context);
         boolean fullscreenMode = ReminderSettings.MODE_FULLSCREEN.equals(settings.mode());
         boolean fullScreenAllowed = fullscreenMode && canUseFullScreenIntent(context);
+        boolean forcePopup = intent.getBooleanExtra(EXTRA_FORCE_POPUP, false);
+        boolean appVisible = isAppForeground(context);
+
+        Intent reminderIntent = reminderActivityIntent(context, title, body, time, at, notificationId, key);
+        // 亮屏、未锁屏且不在 App 内：直接弹出提醒界面（需要悬浮窗权限，见设置页）
+        boolean launched = fullscreenMode
+                && (forcePopup || !appVisible)
+                && tryShowPopup(context, reminderIntent);
+
         boolean sound = settings.sound();
         boolean vibrate = settings.vibrationMs() != 0;
         String channelId;
-        if (fullScreenAllowed) {
+        if (launched) {
+            // 弹窗自己会响铃/震动，通知走静音渠道避免重复
+            channelId = CHANNEL_SILENT_ID;
+        } else if (fullScreenAllowed) {
             channelId = CHANNEL_FULLSCREEN_ID;
         } else if (!sound && !vibrate) {
             channelId = CHANNEL_SILENT_ID;
@@ -58,9 +86,8 @@ public class AlarmReceiver extends BroadcastReceiver {
         }
         createChannel(context, channelId, settings);
 
-        PendingIntent reminderIntent = reminderPendingIntent(context, title, body, time, at, notificationId);
         PendingIntent contentIntent = fullscreenMode
-                ? reminderIntent
+                ? reminderPendingIntent(context, title, body, time, at, notificationId, key)
                 : openAppPendingIntent(context, notificationId);
 
         Notification.Builder builder = new Notification.Builder(context, channelId)
@@ -68,25 +95,69 @@ public class AlarmReceiver extends BroadcastReceiver {
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(new Notification.BigTextStyle().bigText(body))
-                .setAutoCancel(true)
+                .setAutoCancel(!fullscreenMode)
+                .setOngoing(fullscreenMode)
                 .setShowWhen(true)
                 .setWhen(at)
-                .setCategory(Notification.CATEGORY_REMINDER)
+                .setCategory(Notification.CATEGORY_ALARM)
+                .setPriority(Notification.PRIORITY_MAX)
+                .setDefaults(Notification.DEFAULT_ALL)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setContentIntent(contentIntent);
-        if (fullScreenAllowed) {
-            builder.setFullScreenIntent(reminderIntent, true);
+        if (fullscreenMode && !launched) {
+            // 锁屏/息屏时由系统直接拉起全屏提醒
+            builder.setFullScreenIntent(reminderPendingIntent(context, title, body, time, at, notificationId, key), true);
         }
-        // 通知上直接「稍后 5 分钟」，不打开 App 也能延后提醒
+        // 通知上同时给出「完成」和「稍后 5 分钟」，不用打开 App 也能处理
         builder.addAction(new Notification.Action.Builder(
                 R.drawable.ic_notification, "稍后 5 分钟",
-                snoozePendingIntent(context, title, body, time, at, notificationId)).build());
+                snoozePendingIntent(context, title, body, time, at, notificationId, key)).build());
+        builder.addAction(new Notification.Action.Builder(
+                R.drawable.ic_notification, "完成",
+                completePendingIntent(context, title, body, time, at, notificationId, key)).build());
         try {
             manager.notify(notificationId, builder.build());
         } catch (SecurityException error) {
             Log.w("MemoReminder", "notification permission missing", error);
         } catch (Exception error) {
             Log.w("MemoReminder", "notification failed", error);
+        }
+    }
+
+    /** App 是否在前台：前台时交给页面内横幅，不弹系统界面。 */
+    private static boolean isAppForeground(Context context) {
+        ActivityManager manager = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+        if (manager != null) {
+            try {
+                List<ActivityManager.RunningAppProcessInfo> processes = manager.getRunningAppProcesses();
+                if (processes != null) {
+                    for (ActivityManager.RunningAppProcessInfo info : processes) {
+                        if (info.processName.equals(context.getPackageName())) {
+                            return info.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND;
+                        }
+                    }
+                    return false;
+                }
+            } catch (Exception error) {
+                Log.w("MemoReminder", "read foreground state failed", error);
+            }
+        }
+        return ReminderState.isAppVisible(context);
+    }
+
+    /** 亮屏未锁屏时直接拉起提醒界面；悬浮窗权限是 Android 10+ 后台启动 Activity 的豁免条件。 */
+    private static boolean tryShowPopup(Context context, Intent reminderIntent) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !Settings.canDrawOverlays(context)) return false;
+        PowerManager power = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+        if (power != null && !power.isInteractive()) return false;
+        KeyguardManager keyguard = (KeyguardManager) context.getSystemService(Context.KEYGUARD_SERVICE);
+        if (keyguard != null && keyguard.isKeyguardLocked()) return false;
+        try {
+            context.startActivity(reminderIntent);
+            return true;
+        } catch (Exception error) {
+            Log.w("MemoReminder", "background popup failed", error);
+            return false;
         }
     }
 
@@ -97,8 +168,8 @@ public class AlarmReceiver extends BroadcastReceiver {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
-    private static PendingIntent reminderPendingIntent(Context context, String title, String body,
-                                                       String time, long at, int notificationId) {
+    private static Intent reminderActivityIntent(Context context, String title, String body,
+                                                  String time, long at, int notificationId, String key) {
         Intent reminderIntent = new Intent(context, ReminderActivity.class);
         reminderIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         reminderIntent.putExtra(AlarmScheduler.EXTRA_TITLE, title);
@@ -106,12 +177,19 @@ public class AlarmReceiver extends BroadcastReceiver {
         reminderIntent.putExtra(AlarmScheduler.EXTRA_TIME, time);
         reminderIntent.putExtra(AlarmScheduler.EXTRA_AT, at);
         reminderIntent.putExtra(AlarmScheduler.EXTRA_ID, notificationId);
-        return PendingIntent.getActivity(context, notificationId, reminderIntent,
+        reminderIntent.putExtra(AlarmScheduler.EXTRA_KEY, key);
+        return reminderIntent;
+    }
+
+    private static PendingIntent reminderPendingIntent(Context context, String title, String body,
+                                                       String time, long at, int notificationId, String key) {
+        return PendingIntent.getActivity(context, notificationId,
+                reminderActivityIntent(context, title, body, time, at, notificationId, key),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
     private static PendingIntent snoozePendingIntent(Context context, String title, String body,
-                                                     String time, long at, int notificationId) {
+                                                     String time, long at, int notificationId, String key) {
         Intent snoozeIntent = new Intent(context, AlarmReceiver.class);
         snoozeIntent.setAction(ACTION_SNOOZE);
         snoozeIntent.putExtra(AlarmScheduler.EXTRA_TITLE, title);
@@ -119,7 +197,22 @@ public class AlarmReceiver extends BroadcastReceiver {
         snoozeIntent.putExtra(AlarmScheduler.EXTRA_TIME, time);
         snoozeIntent.putExtra(AlarmScheduler.EXTRA_AT, at);
         snoozeIntent.putExtra(AlarmScheduler.EXTRA_ID, notificationId);
+        snoozeIntent.putExtra(AlarmScheduler.EXTRA_KEY, key);
         return PendingIntent.getBroadcast(context, notificationId, snoozeIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private static PendingIntent completePendingIntent(Context context, String title, String body,
+                                                       String time, long at, int notificationId, String key) {
+        Intent completeIntent = new Intent(context, AlarmReceiver.class);
+        completeIntent.setAction(ACTION_COMPLETE);
+        completeIntent.putExtra(AlarmScheduler.EXTRA_TITLE, title);
+        completeIntent.putExtra(AlarmScheduler.EXTRA_BODY, body);
+        completeIntent.putExtra(AlarmScheduler.EXTRA_TIME, time);
+        completeIntent.putExtra(AlarmScheduler.EXTRA_AT, at);
+        completeIntent.putExtra(AlarmScheduler.EXTRA_ID, notificationId);
+        completeIntent.putExtra(AlarmScheduler.EXTRA_KEY, key);
+        return PendingIntent.getBroadcast(context, notificationId, completeIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
@@ -187,10 +280,11 @@ public class AlarmReceiver extends BroadcastReceiver {
         channel.enableVibration(vibrate);
         if (vibrate) channel.setVibrationPattern(new long[]{0L, 260L, 200L, 260L});
         AudioAttributes attributes = new AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .setUsage(AudioAttributes.USAGE_ALARM)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                 .build();
-        Uri sound = Settings.System.DEFAULT_NOTIFICATION_URI;
+        Uri sound = Settings.System.DEFAULT_ALARM_ALERT_URI;
+        if (sound == null) sound = Settings.System.DEFAULT_NOTIFICATION_URI;
         channel.setSound(sound, attributes);
         channel.enableLights(true);
         channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);

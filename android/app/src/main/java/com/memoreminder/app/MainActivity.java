@@ -37,7 +37,7 @@ public class MainActivity extends Activity {
     private static final String PREFS = "memo_prefs";
     private static final String KEY_ASKED_NOTIFICATIONS = "asked_notifications";
     private static final int REQUEST_NOTIFICATIONS = 1001;
-    private static final String APP_VERSION = "1.3.2";
+    private static final String APP_VERSION = "1.3.3";
 
     private WebView webView;
 
@@ -169,6 +169,7 @@ public class MainActivity extends Activity {
             json.put("batteryExempt", batteryExempt());
             json.put("fullScreenSupported", Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE);
             json.put("fullScreenAllowed", fullScreenAllowed());
+            json.put("overlay", Settings.canDrawOverlays(this));
         } catch (Exception error) {
             Log.w(TAG, "build settings failed", error);
         }
@@ -257,6 +258,23 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void openOverlaySettings() {
+        if (Settings.canDrawOverlays(this)) return;
+        try {
+            Intent intent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()));
+            startActivity(intent);
+        } catch (Exception error) {
+            Log.w(TAG, "open overlay settings failed", error);
+            try {
+                Intent fallback = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                fallback.setData(Uri.parse("package:" + getPackageName()));
+                startActivity(fallback);
+            } catch (Exception nestedError) {
+                Log.w(TAG, "open app details settings failed", nestedError);
+            }
+        }
+    }
+
     private void openAppNotificationSettings() {
         Intent intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
         intent.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
@@ -295,12 +313,19 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        ReminderState.setAppVisible(this, true);
         if (ReminderSettings.load(this).keepAlive()) {
             KeepAliveService.start(this);
         }
         if (webView != null) {
             webView.evaluateJavascript("window.__onNativeResume && window.__onNativeResume()", null);
         }
+    }
+
+    @Override
+    protected void onPause() {
+        ReminderState.setAppVisible(this, false);
+        super.onPause();
     }
 
     @Override
@@ -375,6 +400,33 @@ public class MainActivity extends Activity {
                     requestNotifications();
                 }
             });
+        }
+
+        @JavascriptInterface
+        public void requestOverlayPermission() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    openOverlaySettings();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void cancelReminderNotification(String key) {
+            if (key == null || key.isEmpty()) return;
+            NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (manager != null) manager.cancel(Math.abs(key.hashCode()));
+        }
+
+        @JavascriptInterface
+        public String getPendingCompletions() {
+            return ReminderState.pendingCompletions(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public void clearPendingCompletions() {
+            ReminderState.clearCompletions(MainActivity.this);
         }
 
         @JavascriptInterface

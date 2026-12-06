@@ -44,6 +44,50 @@ export function sendTestNotification() {
   }
 }
 
+// 原生侧记录的通知/弹窗「完成」操作，打开 App 时同步进 localStorage
+export function readPendingCompletions() {
+  const bridge = nativeBridge();
+  if (!bridge) return [];
+  try {
+    const parsed = JSON.parse(bridge.getPendingCompletions() || "[]");
+    return Array.isArray(parsed) ? parsed.filter((key) => typeof key === "string") : [];
+  } catch (error) {
+    return [];
+  }
+}
+
+export function clearPendingCompletions() {
+  const bridge = nativeBridge();
+  if (!bridge) return;
+  try {
+    bridge.clearPendingCompletions();
+  } catch (error) {
+    // 忽略桥接异常
+  }
+}
+
+// 页面内横幅处理完提醒后，同步撤掉系统通知（通知 id = key 的 hash）
+export function dismissNativeNotification(key) {
+  const bridge = nativeBridge();
+  if (!bridge || !key) return;
+  try {
+    bridge.cancelReminderNotification(key);
+  } catch (error) {
+    // 忽略桥接异常
+  }
+}
+
+// 请求「显示在其他应用上层」权限：亮屏且不在 App 内时也能弹出提醒界面
+export function requestOverlayPermission() {
+  const bridge = nativeBridge();
+  if (!bridge) return;
+  try {
+    bridge.requestOverlayPermission();
+  } catch (error) {
+    // 忽略桥接异常
+  }
+}
+
 // 通知被系统拒绝后，只能去系统设置里重新允许
 export function openNotificationSettings() {
   const bridge = nativeBridge();

@@ -17,6 +17,7 @@ public final class ReminderSettings {
 
     public static final String MODE_NOTIFICATION = "notification";
     public static final String MODE_FULLSCREEN = "fullscreen";
+    private static final String DEFAULT_MODE = MODE_FULLSCREEN;
     public static final int DEFAULT_VIBRATION_MS = 1200;
     public static final boolean DEFAULT_SOUND = true;
     public static final boolean DEFAULT_KEEP_ALIVE = false;
@@ -33,7 +34,7 @@ public final class ReminderSettings {
     }
 
     public String mode() {
-        String value = prefs.getString(KEY_MODE, MODE_NOTIFICATION);
+        String value = prefs.getString(KEY_MODE, DEFAULT_MODE);
         return MODE_FULLSCREEN.equals(value) ? MODE_FULLSCREEN : MODE_NOTIFICATION;
     }
 

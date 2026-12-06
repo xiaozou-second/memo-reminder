@@ -48,6 +48,7 @@ public class ReminderActivity extends Activity {
     private String title = "备忘提醒";
     private String body = "";
     private String time = "";
+    private String key = "";
     private int notificationId = 1;
 
     @Override
@@ -83,6 +84,8 @@ public class ReminderActivity extends Activity {
         String rawTime = extraTime == null ? "" : extraTime;
         long at = intent.getLongExtra(AlarmScheduler.EXTRA_AT, 0L);
         notificationId = intent.getIntExtra(AlarmScheduler.EXTRA_ID, 1);
+        String extraKey = intent.getStringExtra(AlarmScheduler.EXTRA_KEY);
+        key = extraKey == null ? "" : extraKey;
         title = extraTitle == null || extraTitle.isEmpty() ? "备忘提醒" : extraTitle;
         body = extraBody == null ? "" : extraBody;
         if (rawTime.isEmpty()) {
@@ -277,6 +280,10 @@ public class ReminderActivity extends Activity {
             if (uri == null) return;
             ringtone = RingtoneManager.getRingtone(getApplicationContext(), uri);
             if (ringtone == null) return;
+            // 弹窗提醒持续响铃，直到点「完成」或「稍后」；避免用户错过
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                ringtone.setLooping(true);
+            }
             AudioAttributes attributes = new AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_ALARM)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
@@ -325,6 +332,8 @@ public class ReminderActivity extends Activity {
     }
 
     private void dismissReminder() {
+        // 记下「完成」，App 下次打开时同步到提醒列表
+        if (!key.isEmpty()) ReminderState.recordCompletion(this, key);
         stopAlerts();
         cancelNotification();
         goHome();
@@ -333,7 +342,7 @@ public class ReminderActivity extends Activity {
 
     private void snooze() {
         boolean scheduled = AlarmScheduler.scheduleSnooze(
-                this, notificationId, title, body, time, SNOOZE_DELAY_MS);
+                this, notificationId, title, body, time, SNOOZE_DELAY_MS, key);
         Log.d(TAG, "snooze scheduled=" + scheduled);
         stopAlerts();
         cancelNotification();
@@ -343,7 +352,9 @@ public class ReminderActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        dismissReminder();
+        // 返回键只收起弹窗，不标记完成；通知会保留，用户还能在通知栏处理
+        stopAlerts();
+        finish();
     }
 
     @Override
