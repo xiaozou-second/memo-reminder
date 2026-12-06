@@ -183,7 +183,7 @@ test("相对时段：今晚/明早/明晚", () => {
 
   const tomorrowEvening = parseQuickAdd("明晚 聚餐", NOW);
   assert.equal(tomorrowEvening.date, "2026-12-06");
-  assert.equal(tomorrowEvening.time, "");
+  assert.equal(tomorrowEvening.time, "20:00");
   assert.equal(tomorrowEvening.title, "聚餐");
 });
 
@@ -195,7 +195,7 @@ test("相对时段：今天下午/明天上午/后天晚上", () => {
 
   const morning = parseQuickAdd("明天上午 交材料", NOW);
   assert.equal(morning.date, "2026-12-06");
-  assert.equal(morning.time, "");
+  assert.equal(morning.time, "09:00");
   assert.equal(morning.title, "交材料");
 
   const evening = parseQuickAdd("后天晚上9点半 看电影", NOW);
@@ -367,3 +367,119 @@ test("「晚九点」的时段词会被 token 覆盖而不是留在标题", () =
   assert.equal(text.slice(timeToken.start, timeToken.end).trim(), "晚九点");
 });
 
+
+test("只写时段时给出默认时间", () => {
+  assert.equal(parseQuickAdd("今晚 聚餐", NOW).time, "20:00");
+  assert.equal(parseQuickAdd("明早 跑步", NOW).time, "08:00");
+  assert.equal(parseQuickAdd("明天上午 交材料", NOW).time, "09:00");
+  assert.equal(parseQuickAdd("中午 吃饭", NOW).time, "12:00");
+  const afternoon = parseQuickAdd("明天下午 开会", NOW);
+  assert.equal(afternoon.time, "15:00");
+  assert.equal(afternoon.date, "2026-12-06");
+  const evening = parseQuickAdd("明天傍晚 散步", NOW);
+  assert.equal(evening.time, "18:00");
+});
+
+test("口语里没写时段的 1~6 点按下午理解", () => {
+  const five = parseQuickAdd("5点 开会", NOW);
+  assert.equal(five.time, "17:00");
+  assert.equal(five.date, "2026-12-05");
+  const three = parseQuickAdd("3点 开会", NOW);
+  assert.equal(three.time, "15:00");
+  // 早上七点前不做下午推断
+  const early = parseQuickAdd("5点 起床", new Date(2026, 11, 5, 6, 0));
+  assert.equal(early.time, "05:00");
+  assert.equal(early.date, "2026-12-06");
+  // 已经写明日期的保持原样
+  const tomorrow = parseQuickAdd("明天5点 起床", NOW);
+  assert.equal(tomorrow.time, "05:00");
+  assert.equal(tomorrow.date, "2026-12-06");
+});
+
+test("晚上 12 点按次日零点解析", () => {
+  const tonight = parseQuickAdd("今晚12点 抢票", NOW);
+  assert.equal(tonight.time, "00:00");
+  assert.equal(tonight.date, "2026-12-06");
+  const evening = parseQuickAdd("晚上12点 睡觉", NOW);
+  assert.equal(evening.time, "00:00");
+  assert.equal(evening.date, "2026-12-06");
+  const tomorrow = parseQuickAdd("明天晚上12点 跨年", NOW);
+  assert.equal(tomorrow.time, "00:00");
+  assert.equal(tomorrow.date, "2026-12-07");
+});
+
+test("整点、一刻、三刻", () => {
+  const sharp = parseQuickAdd("明天9点整 开会", NOW);
+  assert.equal(sharp.time, "09:00");
+  assert.equal(sharp.title, "开会");
+  assert.equal(parseQuickAdd("9点一刻 出发", NOW).time, "09:15");
+  assert.equal(parseQuickAdd("9点三刻 出发", NOW).time, "09:45");
+});
+
+test("N 个半小时后按小时加 30 分钟", () => {
+  const ninety = parseQuickAdd("1个半小时后 出发", NOW);
+  assert.equal(ninety.date, "2026-12-05");
+  assert.equal(ninety.time, "13:30");
+  assert.equal(ninety.title, "出发");
+  const chinese = parseQuickAdd("一个半小时后 出发", NOW);
+  assert.equal(chinese.time, "13:30");
+  const half = parseQuickAdd("半个小时后 休息", NOW);
+  assert.equal(half.time, "12:30");
+  assert.equal(half.title, "休息");
+});
+
+test("下下周、下周与阿拉伯数字星期", () => {
+  const afterNext = parseQuickAdd("下下周一 例会", NOW);
+  assert.equal(afterNext.date, "2026-12-14");
+  assert.equal(afterNext.title, "例会");
+  const nextWeekStart = parseQuickAdd("下周 交材料", NOW);
+  assert.equal(nextWeekStart.date, "2026-12-07");
+  assert.equal(nextWeekStart.time, "");
+  const friday = parseQuickAdd("周5 开会", NOW);
+  assert.equal(friday.date, "2026-12-11");
+  const repeat = parseQuickAdd("每周1、3、5 晚上8点 健身", NOW);
+  assert.equal(repeat.repeat, "weekly");
+  assert.deepEqual(repeat.weekdays, [1, 3, 5]);
+  assert.equal(repeat.time, "20:00");
+});
+
+test("写了日期但时间已过时顺延", () => {
+  const today = parseQuickAdd("今天 9点 开会", NOW);
+  assert.equal(today.date, "2026-12-06");
+  assert.equal(today.time, "09:00");
+  const tonight = parseQuickAdd("今晚8点 跑步", new Date(2026, 11, 5, 21, 0));
+  assert.equal(tonight.date, "2026-12-06");
+  assert.equal(tonight.time, "20:00");
+});
+
+test("24 点与晚上 12 点都按次日零点", () => {
+  const tomorrow = parseQuickAdd("明天24点 跨年", NOW);
+  assert.equal(tomorrow.time, "00:00");
+  assert.equal(tomorrow.date, "2026-12-07");
+  const late = parseQuickAdd("24点 睡觉", NOW);
+  assert.equal(late.time, "00:00");
+  // NOW 是 12月5日 12:00，「24点」= 今晚零点
+  assert.equal(late.date, "2026-12-06");
+});
+
+test("周末、下周末与月底这些口语日期", () => {
+  // NOW 是周六，「周末」就是今天；「下周末」是下周六
+  const weekend = parseQuickAdd("周末 大扫除", NOW);
+  assert.equal(weekend.date, "2026-12-05");
+  assert.equal(weekend.title, "大扫除");
+  const nextWeekend = parseQuickAdd("下周末 聚会", NOW);
+  assert.equal(nextWeekend.date, "2026-12-12");
+  assert.equal(nextWeekend.title, "聚会");
+  const monthEnd = parseQuickAdd("月底 对账", NOW);
+  assert.equal(monthEnd.date, "2026-12-31");
+  assert.equal(monthEnd.title, "对账");
+  const sundayWeekend = parseQuickAdd("周末 休息", new Date(2026, 11, 6, 9, 0));
+  assert.equal(sundayWeekend.date, "2026-12-06");
+});
+
+test("2月29日顺延到下一个闰年", () => {
+  const leap = parseQuickAdd("2月29日 检查", NOW);
+  assert.equal(leap.date, "2028-02-29");
+  const leapFrom2027 = parseQuickAdd("2月29日 检查", new Date(2027, 0, 10, 9, 0));
+  assert.equal(leapFrom2027.date, "2028-02-29");
+});

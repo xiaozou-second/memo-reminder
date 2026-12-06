@@ -1,10 +1,10 @@
 // 应用状态、事件绑定与提醒调度
 
-import { WEEKDAY_LABELS, pad2, formatDate, parseDate, occursOn, dueNotifications, weekdayOf, sortedWeekdays, repeatLabel } from "./reminders.js";
+import { WEEKDAY_LABELS, pad2, formatDate, parseDate, occursOn, dueNotifications, weekdayOf, sortedWeekdays, repeatLabel, occurrenceKey, isDone } from "./reminders.js";
 import { parseQuickAdd, describeQuickAdd } from "./quick-add.js";
 import { REPEAT_VALUES, createId, loadFired, loadItems, loadLocalSettings, pruneFired, saveFired, saveItems, saveLocalSettings } from "./store.js";
-import { isNative, readNativeSettings, readNativeStatus, requestBatteryExemption, requestExactAlarmPermission, requestFullScreenPermission, requestNotificationPermission, saveNativeSettings, setNativeTheme, syncNativeAlarms, vibrate, webNotify } from "./native.js";
-import { askConfirm, closeConfirm, closeEditor, closePicker, closeQuickComposer, els, isConfirmOpen, isEditorOpen, isPickerOpen, isQuickComposerOpen, openEditor, openPicker, openQuickComposer, render, renderForm, renderQuickAdd, setView, toast } from "./ui.js";
+import { isNative, readNativeSettings, readNativeStatus, requestBatteryExemption, requestExactAlarmPermission, requestFullScreenPermission, requestNotificationPermission, saveNativeSettings, sendTestNotification, setNativeTheme, syncNativeAlarms, vibrate, webNotify } from "./native.js";
+import { askConfirm, closeConfirm, closeEditor, closePicker, closeQuickComposer, els, hideReminderBanner, isConfirmOpen, isEditorOpen, isPickerOpen, isQuickComposerOpen, openEditor, openPicker, openQuickComposer, render, renderForm, renderQuickAdd, renderReminderBanner, setView, toast } from "./ui.js";
 
 const SETTINGS_DEFAULTS = {
   mode: "notification",
@@ -32,6 +32,10 @@ const state = {
   calendar: { year: 0, month: 0, selectedDate: "" },
   lastDate: "",
   lastMinute: -1,
+  lastTickAt: 0,
+  reminder: null,
+  reminderQueue: [],
+  snoozes: [],
 };
 
 function findItem(id) {
@@ -135,6 +139,18 @@ function saveForm() {
       return;
     }
   }
+  // 新提醒的时间已经过去：顺延到明天同一时刻，避免存下一条永远不响的提醒
+  let shifted = false;
+  if (!state.editingId && state.form.repeat === "once" && state.form.time && state.form.date) {
+    const dateParts = state.form.date.split("-").map(Number);
+    const clockParts = state.form.time.split(":").map(Number);
+    const due = new Date(dateParts[0], dateParts[1] - 1, dateParts[2], clockParts[0] || 0, clockParts[1] || 0);
+    if (due.getTime() <= Date.now()) {
+      const next = new Date(due.getFullYear(), due.getMonth(), due.getDate() + 1);
+      state.form.date = formatDate(next);
+      shifted = true;
+    }
+  }
   const item = {
     id: createId(),
     title: title,
@@ -154,7 +170,12 @@ function saveForm() {
   vibrate(12);
   toast({
     title: "已添加提醒",
-    body: state.form.date + (state.form.time ? " " + state.form.time : " 全天") + " · " + repeatLabel(item),
+    body:
+      state.form.date +
+      (state.form.time ? " " + state.form.time : " 全天") +
+      " · " +
+      repeatLabel(item) +
+      (shifted ? " · 时间已过，已顺延" : ""),
     tone: "success",
     icon: "check",
   });
@@ -172,10 +193,18 @@ async function deleteEditing() {
   });
   if (!confirmed) return;
   state.items = state.items.filter((candidate) => candidate.id !== id);
+  clearReminderFor(id, null);
   persist();
   closeEditorState();
   syncAfterChange();
   toast({ title: "已删除", tone: "muted", icon: "trash" });
+}
+
+// 提醒被完成/删除后，清掉横幅、稍后队列里对应的那条
+function clearReminderFor(id, date) {
+  state.reminderQueue = state.reminderQueue.filter((entry) => entry.item.id !== id || (date && entry.date !== date));
+  state.snoozes = state.snoozes.filter((entry) => entry.item.id !== id || (date && entry.date !== date));
+  if (state.reminder && state.reminder.item.id === id && (!date || state.reminder.date === date)) dismissReminder();
 }
 
 function toggleDone(id, dateStr) {
@@ -186,6 +215,7 @@ function toggleDone(id, dateStr) {
   if (!item.completions) item.completions = {};
   if (item.completions[date]) delete item.completions[date];
   else item.completions[date] = new Date().toISOString();
+  if (item.completions[date]) clearReminderFor(id, date);
   vibrate(12);
   persist();
   syncAfterChange();
@@ -431,6 +461,62 @@ function handleExactAction() {
   toast({ title: "请在系统设置里允许「闹钟和提醒」" });
 }
 
+function handleTodayNotice() {
+  const kind = els.todayNotice.dataset.notice;
+  if (kind === "notify") {
+    handleNotifyAction();
+    return;
+  }
+  if (kind === "exact") {
+    handleExactAction();
+    return;
+  }
+  if (kind === "resync") {
+    refreshAlarms();
+    renderAll();
+    const count = Number(state.scheduledCount) || 0;
+    toast({
+      title: count > 0 ? "已重新排 " + count + " 条提醒" : "没有可排的定时提醒",
+      body: count > 0 ? "到点会通过系统通知提醒你" : "只有带具体时间的提醒才会响",
+      tone: count > 0 ? "success" : "warn",
+      icon: "check",
+    });
+  }
+}
+
+function handleTestReminder() {
+  if (isNative()) {
+    if (state.nativeStatus.notifications !== "granted") {
+      requestNotificationPermission();
+      toast({ title: "先允许通知权限", body: "授权后再点一次测试", tone: "warn" });
+      return;
+    }
+    const scheduled = sendTestNotification();
+    toast({
+      title: scheduled ? "已排测试提醒" : "排程失败",
+      body: scheduled ? "5 秒后应收到一条通知" : "请先在设置里允许通知权限",
+      tone: scheduled ? "success" : "warn",
+      icon: "bell",
+    });
+    return;
+  }
+  playChime();
+  vibrate(60);
+  if (!("Notification" in window)) {
+    toast({ title: "当前浏览器不支持系统通知", body: "页面内横幅提醒仍然有效", tone: "warn" });
+    return;
+  }
+  if (Notification.permission !== "granted") requestNotificationPermission();
+  window.setTimeout(() => {
+    if (Notification.permission === "granted") {
+      webNotify("测试提醒", "能收到这条通知，说明提醒链路正常");
+      toast({ title: "已发送测试通知", tone: "success", icon: "check" });
+    } else {
+      toast({ title: "通知尚未授权", body: "允许浏览器通知后才能收到", tone: "warn" });
+    }
+  }, 500);
+}
+
 function openTimePicker() {
   const parts = (state.form.time || "09:00").split(":").map(Number);
   const hours = parts[0] || 0;
@@ -533,29 +619,76 @@ function playChime() {
   }
 }
 
-function fireHits(hits, now) {
+function showNextReminder() {
+  if (state.reminder) return;
+  const next = state.reminderQueue.shift();
+  if (!next) {
+    hideReminderBanner();
+    return;
+  }
+  state.reminder = next;
+  renderReminderBanner(state, next);
+}
+
+function dismissReminder() {
+  state.reminder = null;
+  hideReminderBanner();
+  window.setTimeout(showNextReminder, 280);
+}
+
+function pushReminder(item, date, key, missed) {
+  if (isDone(item, date)) return;
+  state.reminderQueue.push({ item: item, date: date, key: key, missed: Boolean(missed) });
+  showNextReminder();
+}
+
+// 到点提醒：页面内用醒目横幅（可完成 / 稍后），页面在后台时由系统通知兜底
+function fireHits(hits, now, missed) {
   hits.forEach((hit) => {
     state.fired[hit.key] = now.toISOString();
-    const body = hit.item.time + (hit.item.note ? " · " + hit.item.note : "");
-    toast({ title: hit.item.title, body: body, tone: "reminder", icon: "bell", ttl: 8000 });
+    const body = (hit.item.time || "全天") + (hit.item.note ? " · " + hit.item.note : "");
     webNotify(hit.item.title, body);
+    pushReminder(hit.item, hit.date, hit.key, missed);
   });
   saveFired(state.fired);
   vibrate(220);
   playChime();
 }
 
-function tick() {
+// 稍后提醒到点后重新弹横幅（不受「已提醒过」去重影响）
+function processSnoozes(now) {
+  if (!state.snoozes.length) return false;
+  const due = state.snoozes.filter((entry) => entry.at <= now.getTime());
+  if (due.length === 0) return false;
+  state.snoozes = state.snoozes.filter((entry) => entry.at > now.getTime());
+  due.forEach((entry) => {
+    if (isDone(entry.item, entry.date) || !occursOn(entry.item, entry.date)) return;
+    state.fired[entry.key] = now.toISOString();
+    pushReminder(entry.item, entry.date, entry.key, false);
+  });
+  saveFired(state.fired);
+  vibrate(220);
+  playChime();
+  return true;
+}
+
+function tick(graceMs) {
   const now = new Date();
-  const hits = dueNotifications(state.items, now, state.fired, 5 * 60 * 1000);
-  if (hits.length > 0) fireHits(hits, now);
+  const hits = dueNotifications(state.items, now, state.fired, graceMs || 5 * 60 * 1000);
+  let changed = false;
+  if (hits.length > 0) {
+    fireHits(hits, now, Boolean(graceMs && graceMs > 5 * 60 * 1000));
+    changed = true;
+  }
+  if (processSnoozes(now)) changed = true;
+  state.lastTickAt = now.getTime();
   const dateStr = formatDate(now);
   if (dateStr !== state.lastDate) {
     state.fired = {};
     pruneFired(state.fired);
     saveFired(state.fired);
   }
-  const shouldRender = hits.length > 0 || dateStr !== state.lastDate || now.getMinutes() !== state.lastMinute;
+  const shouldRender = changed || dateStr !== state.lastDate || now.getMinutes() !== state.lastMinute;
   if (shouldRender) {
     render(state, now);
     state.lastDate = dateStr;
@@ -576,15 +709,24 @@ function stopTicker() {
   tickTimer = 0;
 }
 
+// 回到 App 时补发离开期间错过的提醒（最多补 1 小时，更早的在「已过期」里处理）
 function handleResume() {
   state.nativeStatus = readNativeStatus();
   refreshNativeSettings();
   refreshAlarms();
-  tick();
+  const now = Date.now();
+  const since = state.lastTickAt ? now - state.lastTickAt : 0;
+  const grace = Math.min(Math.max(since, 5 * 60 * 1000), 60 * 60 * 1000);
+  tick(grace);
+  if (state.reminder && isDone(state.reminder.item, state.reminder.date)) dismissReminder();
   renderAll();
 }
 
 function handleBack() {
+  if (state.reminder) {
+    dismissReminder();
+    return "true";
+  }
   if (isQuickComposerOpen()) {
     closeQuickComposer();
     return "true";
@@ -658,6 +800,29 @@ function openQuickMore() {
   openEditor(state, now);
 }
 
+function handleReminderDone() {
+  const reminder = state.reminder;
+  if (reminder) {
+    toggleDone(reminder.item.id, reminder.date);
+    vibrate(12);
+  }
+  dismissReminder();
+}
+
+function handleReminderSnooze() {
+  const reminder = state.reminder;
+  if (reminder) {
+    state.snoozes.push({
+      item: reminder.item,
+      date: reminder.date,
+      key: reminder.key || occurrenceKey(reminder.item, reminder.date),
+      at: Date.now() + 5 * 60 * 1000,
+    });
+    toast({ title: "5 分钟后再提醒", body: reminder.item.title, tone: "success", icon: "bell" });
+  }
+  dismissReminder();
+}
+
 function bindEvents() {
   els.fab.addEventListener("click", openQuickAddSheet);
   els.tabbar.addEventListener("click", (event) => {
@@ -667,6 +832,11 @@ function bindEvents() {
     vibrate(8);
   });
   els.todayList.addEventListener("click", handleTaskListClick);
+  els.todayOverdue.addEventListener("click", handleTaskListClick);
+  els.todayNotice.addEventListener("click", handleTodayNotice);
+  els.reminderDone.addEventListener("click", handleReminderDone);
+  els.reminderSnooze.addEventListener("click", handleReminderSnooze);
+  els.reminderClose.addEventListener("click", dismissReminder);
   els.plansList.addEventListener("click", (event) => {
     const listItem = event.target.closest(".plan");
     if (listItem) openEdit(listItem.dataset.id);
@@ -740,6 +910,7 @@ function bindEvents() {
   els.calList.addEventListener("click", handleTaskListClick);
   els.settingNotifyBtn.addEventListener("click", handleNotifyAction);
   els.settingExactBtn.addEventListener("click", handleExactAction);
+  els.settingTestBtn.addEventListener("click", handleTestReminder);
   els.settingClear.addEventListener("click", clearAll);
   document.addEventListener("pointerdown", unlockAudio, { once: true });
   document.addEventListener("keydown", (event) => {
@@ -773,6 +944,7 @@ function init() {
   renderAll();
   state.lastDate = formatDate(new Date());
   state.lastMinute = new Date().getMinutes();
+  state.lastTickAt = Date.now();
   startTicker();
   window.__onNativeResume = handleResume;
   window.__onNativePermission = function () {

@@ -37,7 +37,7 @@ public class MainActivity extends Activity {
     private static final String PREFS = "memo_prefs";
     private static final String KEY_ASKED_NOTIFICATIONS = "asked_notifications";
     private static final int REQUEST_NOTIFICATIONS = 1001;
-    private static final String APP_VERSION = "1.3.1";
+    private static final String APP_VERSION = "1.3.2";
 
     private WebView webView;
 
@@ -57,6 +57,13 @@ public class MainActivity extends Activity {
             KeepAliveService.start(this);
         }
         webView.loadUrl("file:///android_asset/www/index.html");
+        // 首次打开自动申请通知权限，避免用户没进设置就收不到到点提醒
+        webView.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                requestNotificationsOnce();
+            }
+        }, 1500);
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -197,6 +204,14 @@ public class MainActivity extends Activity {
         notifyPermissionResult();
     }
 
+    /** 首次打开自动申请一次通知权限；用户拒绝后不再重复打扰。 */
+    private void requestNotificationsOnce() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return;
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return;
+        if (getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_ASKED_NOTIFICATIONS, false)) return;
+        requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQUEST_NOTIFICATIONS);
+    }
+
     private void notifyPermissionResult() {
         if (webView == null) return;
         webView.post(new Runnable() {
@@ -299,6 +314,11 @@ public class MainActivity extends Activity {
     }
 
     private class NativeBridge {
+        @JavascriptInterface
+        public String testNotification() {
+            return String.valueOf(AlarmScheduler.scheduleTest(MainActivity.this, 5000L));
+        }
+
         @JavascriptInterface
         public String getStatus() {
             JSONObject json = new JSONObject();

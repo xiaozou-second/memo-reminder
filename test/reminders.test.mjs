@@ -14,6 +14,9 @@ import {
   defaultSchedule,
   upcomingAlarms,
   weekdayOf,
+  isOverdueRow,
+  pastDueItems,
+  overdueDays,
 } from "../src/reminders.js";
 
 function reminder(overrides) {
@@ -253,4 +256,39 @@ test("紧急程度高的提醒排在前面", () => {
   const important = reminder({ id: "important", time: "20:00", priority: 2 });
   const rows = todayItems([normal, urgent, important], new Date(2026, 11, 5, 7, 0));
   assert.deepEqual(rows.map((row) => row.item.id), ["urgent", "important", "normal"]);
+});
+
+test("isOverdueRow 只把到点未完成的行标为过期", () => {
+  const now = new Date(2026, 11, 5, 12, 0);
+  const due = dueAt(reminder({ time: "09:00" }), "2026-12-05");
+  assert.equal(isOverdueRow({ item: reminder(), date: "2026-12-05", due: due, done: false }, now), true);
+  assert.equal(isOverdueRow({ item: reminder(), date: "2026-12-05", due: due, done: true }, now), false);
+  assert.equal(isOverdueRow({ item: reminder({ time: "" }), date: "2026-12-05", due: null, done: false }, now), false);
+  assert.equal(
+    isOverdueRow({ item: reminder({ time: "" }), date: "2026-12-04", due: null, done: false }, now),
+    true
+  );
+  assert.equal(isOverdueRow({ item: reminder(), date: "2026-12-05", due: new Date(2026, 11, 5, 20, 0), done: false }, now), false);
+});
+
+test("pastDueItems 取往期未完成的仅一次提醒，最近的排前面", () => {
+  const now = new Date(2026, 11, 5, 12, 0);
+  const old = reminder({ id: "old", date: "2026-12-01", time: "09:00" });
+  const recent = reminder({ id: "recent", date: "2026-12-04" });
+  const done = reminder({ id: "done", date: "2026-12-03", completions: { "2026-12-03": "2026-12-03T01:00:00.000Z" } });
+  const repeating = reminder({ id: "repeat", repeat: "daily", date: "2026-11-01" });
+  const today = reminder({ id: "today" });
+  const rows = pastDueItems([old, recent, done, repeating, today], now);
+  assert.deepEqual(rows.map((row) => row.item.id), ["recent", "old"]);
+  assert.equal(rows[0].done, false);
+  assert.equal(rows[1].due instanceof Date, true);
+  assert.deepEqual(pastDueItems([old, recent], now, 1).map((row) => row.item.id), ["recent"]);
+});
+
+test("overdueDays 计算已过期天数", () => {
+  const now = new Date(2026, 11, 5, 12, 0);
+  assert.equal(overdueDays("2026-12-05", now), 0);
+  assert.equal(overdueDays("2026-12-04", now), 1);
+  assert.equal(overdueDays("2026-11-30", now), 5);
+  assert.equal(overdueDays("2026-12-06", now), 0);
 });

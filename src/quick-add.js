@@ -1,10 +1,23 @@
 // 自然语言快速添加：解析「明天 9 点交房租」「每周五 18:00 周报」这类输入
 
-import { formatDate, pad2, daysInMonth, weekdayOf, sortedWeekdays, friendlyDate, repeatLabel } from "./reminders.js";
+import { formatDate, parseDate, pad2, daysInMonth, weekdayOf, sortedWeekdays, friendlyDate, repeatLabel } from "./reminders.js";
 
 const FULL_WIDTH_DIGIT_OFFSET = 65248;
 const WEEKDAY_MAP = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 日: 0, 天: 0 };
 export const PRIORITY_LABELS = ["无", "低", "重要", "紧急"];
+
+// 只写时段词、没写具体时刻时的默认时间
+const PERIOD_DEFAULT_TIME = {
+  凌晨: "00:00",
+  早上: "08:00",
+  早晨: "08:00",
+  上午: "09:00",
+  中午: "12:00",
+  下午: "15:00",
+  傍晚: "18:00",
+  晚上: "20:00",
+  夜里: "20:00",
+};
 
 const LEADING_FILLERS = /^(?:提醒我|提醒一下|提醒|记得|记着|别忘了|别忘记|别忘|帮我(?!们)|帮忙|麻烦(?!事)|要(?!不|求|紧|么|是|点|些))/;
 const TRAILING_FILLERS = /[\s,.:;!?~～]*(?:提醒我|提醒一下|记得|别忘了|别忘记|别忘|谢谢|拜托)$/;
@@ -43,6 +56,16 @@ function clockOf(date) {
   return pad2(date.getHours()) + ":" + pad2(date.getMinutes());
 }
 
+function combineDate(date, time) {
+  return new Date(
+    date.getFullYear(),
+    date.getMonth(),
+    date.getDate(),
+    Number(time.slice(0, 2)),
+    Number(time.slice(3, 5))
+  );
+}
+
 const CHINESE_DIGITS = { 零: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
 
 function chineseNumber(text) {
@@ -67,15 +90,43 @@ function toNumber(text) {
 
 function toMinute(text) {
   if (!text) return 0;
-  if (String(text).trim() === "半") return 30;
-  return toNumber(String(text).replace(/分/g, ""));
+  const value = String(text).trim();
+  if (value === "半") return 30;
+  if (value.indexOf("一刻") !== -1) return 15;
+  if (value.indexOf("三刻") !== -1) return 45;
+  return toNumber(value.replace(/分/g, ""));
+}
+
+// 星期写法同时接受「一」到「日」和 1~7（7 表示周日）
+function weekdayFromChar(char) {
+  if (char >= "1" && char <= "7") return Number(char) === 7 ? 0 : Number(char);
+  const value = WEEKDAY_MAP[char];
+  return typeof value === "number" ? value : NaN;
+}
+
+function weekdayList(text) {
+  return sortedWeekdays(Array.from(String(text)).map(weekdayFromChar).filter((value) => Number.isInteger(value)));
+}
+
+function periodName(period) {
+  if (period === "晚") return "晚上";
+  if (period === "早") return "早上";
+  return period || "";
+}
+
+function isEveningPeriod(period) {
+  const name = periodName(period);
+  return name === "傍晚" || name === "晚上" || name === "夜里";
 }
 
 function toClock(hour, minute, period) {
   let hours = hour;
-  const hint = period === "晚" ? "晚上" : period === "早" ? "早上" : period;
-  if (hint === "下午" || hint === "傍晚" || hint === "晚上" || hint === "夜里") {
+  const hint = periodName(period);
+  if (hint === "下午") {
     if (hours < 12) hours += 12;
+  } else if (hint === "傍晚" || hint === "晚上" || hint === "夜里") {
+    if (hours < 12) hours += 12;
+    else if (hours === 12) hours = 0;
   } else if (hint === "中午") {
     if (hours < 11) hours += 12;
   } else if (hint === "凌晨" || hint === "上午" || hint === "早上" || hint === "早晨") {
@@ -86,21 +137,44 @@ function toClock(hour, minute, period) {
   return pad2(hours) + ":" + pad2(minute);
 }
 
-function nextWeeklyDate(today, weekdays) {
+// 晚上/夜里 12 点按次日零点算
+function isEveningMidnight(hour, period) {
+  return hour === 12 && isEveningPeriod(period);
+}
+
+function nextWeeklyDate(today, weekdays, time, now) {
   for (let offset = 0; offset < 8; offset += 1) {
-    const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() + offset);
-    if (weekdays.indexOf(date.getDay()) !== -1) return formatDate(date);
+    const date = addDays(today, offset);
+    if (weekdays.indexOf(date.getDay()) === -1) continue;
+    if (offset === 0 && time && combineDate(date, time).getTime() <= now.getTime()) continue;
+    return formatDate(date);
   }
   return formatDate(today);
 }
 
-function nextMonthlyDate(today, dayOfMonth) {
+function nextMonthlyDate(today, dayOfMonth, time, now) {
   for (let offset = 0; offset < 64; offset += 1) {
-    const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() + offset);
+    const date = addDays(today, offset);
     const limit = daysInMonth(date.getFullYear(), date.getMonth());
-    if (date.getDate() === Math.min(dayOfMonth, limit)) return formatDate(date);
+    if (date.getDate() !== Math.min(dayOfMonth, limit)) continue;
+    if (offset === 0 && time && combineDate(date, time).getTime() <= now.getTime()) continue;
+    return formatDate(date);
   }
   return formatDate(today);
+}
+
+// 按月日找下一次（2月29日等不存在的日子顺延到下一个闰年）
+function nextMonthDayDate(today, month, day) {
+  let year = today.getFullYear();
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const limit = daysInMonth(year, month - 1);
+    if (day <= limit) {
+      const candidate = new Date(year, month - 1, day);
+      if (candidate.getTime() >= today.getTime()) return candidate;
+    }
+    year += 1;
+  }
+  return null;
 }
 
 // 只清理首尾的填充词与标点，正文里的同形词保持不动
@@ -140,15 +214,12 @@ export function parseQuickAdd(rawText, now) {
   } else {
     const weekly = takeMatch(
       state,
-      /每(?:个)?(?:周|星期|礼拜)\s*([一二三四五六日天]+(?:\s+[一二三四五六日天]+(?!\s*[点时号日]))*)/,
+      /每(?:个)?(?:周|星期|礼拜)\s*((?:[一二三四五六日天]|[1-7](?![\d:]))+(?:\s+(?:[一二三四五六日天]|[1-7](?![\d:]))+(?!\s*[点时号日]))*)/,
       "repeat"
     );
     if (weekly) {
       repeat = "weekly";
-      const days = Array.from(weekly[1])
-        .map((char) => WEEKDAY_MAP[char])
-        .filter((value) => typeof value === "number");
-      weekdays = sortedWeekdays(days);
+      weekdays = weekdayList(weekly[1]);
     } else if (takeMatch(state, /每(?:个)?(?:周|星期|礼拜)/, "repeat")) {
       repeat = "weekly";
     } else if (takeMatch(state, /每(?:个)?月\s*的?\s*(?:最后一天|最后一日|底|末)/, "repeat")) {
@@ -178,6 +249,19 @@ export function parseQuickAdd(rawText, now) {
     if (takeMatch(state, /(?:半个月|半月)\s*(?:之后|后)/, "date")) dateStr = formatDate(addDays(today, 15));
   }
   if (!dateStr) {
+    const halfHourOffset = takeMatch(
+      state,
+      /(?:(\d{1,2}|[一二三四五六七八九十两]{1,3})\s*个?\s*)?半\s*(?:个)?\s*小时\s*(?:之后|后)/,
+      "date"
+    );
+    if (halfHourOffset) {
+      const minutes = (halfHourOffset[1] ? toNumber(halfHourOffset[1]) * 60 : 0) + 30;
+      const target = new Date(current.getTime() + minutes * 60000);
+      dateStr = formatDate(target);
+      autoTime = clockOf(target);
+    }
+  }
+  if (!dateStr) {
     const hourOffset = takeMatch(
       state,
       /(?:(\d{1,2}|[一二三四五六七八九十两]{1,3})\s*(?:个)?\s*(?:小时|钟头)|半\s*(?:个)?\s*小时)\s*(?:之后|后)/,
@@ -202,7 +286,7 @@ export function parseQuickAdd(rawText, now) {
     const relativePeriod = takeMatch(state, /(今晚(?:上)?|明晚(?:上)?|今早(?:上)?|明早(?:上)?)/, "date");
     if (relativePeriod) {
       const word = relativePeriod[1];
-      periodHint = word.indexOf("晚") !== -1 ? "晚上" : "上午";
+      periodHint = word.indexOf("晚") !== -1 ? "晚上" : "早上";
       dateStr = formatDate(addDays(today, word.charAt(0) === "今" ? 0 : 1));
     }
   }
@@ -215,19 +299,47 @@ export function parseQuickAdd(rawText, now) {
     }
   }
   if (!dateStr) {
-    const nextWeek = takeMatch(state, /下(?:周|星期|礼拜)\s*([一二三四五六日天])/, "date");
+    const afterNextWeek = takeMatch(state, /下下(?:个)?(?:周|星期|礼拜)\s*([一二三四五六日天1-7])/, "date");
+    if (afterNextWeek) {
+      const target = weekdayFromChar(afterNextWeek[1]);
+      const monday = startOfWeek(today);
+      monday.setDate(monday.getDate() + 14 + (target === 0 ? 6 : target - 1));
+      dateStr = formatDate(monday);
+    }
+  }
+  if (!dateStr) {
+    const nextWeek = takeMatch(state, /下(?:个)?(?:周|星期|礼拜)\s*([一二三四五六日天1-7])/, "date");
     if (nextWeek) {
-      const target = WEEKDAY_MAP[nextWeek[1]];
+      const target = weekdayFromChar(nextWeek[1]);
       const monday = startOfWeek(today);
       monday.setDate(monday.getDate() + 7 + (target === 0 ? 6 : target - 1));
       dateStr = formatDate(monday);
     }
   }
+  if (!dateStr) {
+    const nextWeekend = takeMatch(state, /下(?:个)?周末/, "date");
+    if (nextWeekend) dateStr = formatDate(addDays(startOfWeek(today), 12));
+  }
+  if (!dateStr) {
+    const weekend = takeMatch(state, /(?:这个|本)?周末/, "date");
+    if (weekend) {
+      const delta = today.getDay() === 0 ? 0 : (6 - today.getDay() + 7) % 7;
+      dateStr = formatDate(addDays(today, delta));
+    }
+  }
+  if (!dateStr) {
+    const monthEnd = takeMatch(state, /月底|这个月最后一天|本月最后一天/, "date");
+    if (monthEnd) dateStr = formatDate(new Date(today.getFullYear(), today.getMonth() + 1, 0));
+  }
+  if (!dateStr) {
+    const nextWeekStart = takeMatch(state, /下(?:个)?(?:周|星期|礼拜)(?![一二三四五六日天1-7])/, "date");
+    if (nextWeekStart) dateStr = formatDate(addDays(startOfWeek(today), 7));
+  }
   let weekdayOnly = false;
   if (!dateStr) {
-    const weekday = takeMatch(state, /(?:周|星期|礼拜)\s*([一二三四五六日天])/, "date");
+    const weekday = takeMatch(state, /(?:周|星期|礼拜)\s*([一二三四五六日天1-7])/, "date");
     if (weekday) {
-      const target = WEEKDAY_MAP[weekday[1]];
+      const target = weekdayFromChar(weekday[1]);
       const delta = (target - today.getDay() + 7) % 7;
       dateStr = formatDate(addDays(today, delta));
       weekdayOnly = true;
@@ -253,9 +365,12 @@ export function parseQuickAdd(rawText, now) {
   if (!dateStr) {
     const monthDayMatch = takeMatch(state, /(\d{1,2})月(\d{1,2})[日号]/, "date");
     if (monthDayMatch) {
-      const date = new Date(today.getFullYear(), Number(monthDayMatch[1]) - 1, Number(monthDayMatch[2]));
-      if (date.getTime() < today.getTime()) date.setFullYear(date.getFullYear() + 1);
-      dateStr = formatDate(date);
+      const month = Number(monthDayMatch[1]);
+      const day = Number(monthDayMatch[2]);
+      if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+        const resolved = nextMonthDayDate(today, month, day);
+        if (resolved) dateStr = formatDate(resolved);
+      }
     }
   }
   if (!dateStr) {
@@ -278,30 +393,67 @@ export function parseQuickAdd(rawText, now) {
     }
   }
 
-  // 时刻
+  // 时刻：HH:MM 优先，其次「X 点（半 / 一刻 / N 分）」
   let time = "";
+  let explicitPeriod = "";
+  let eveningMidnight = false;
+  let midnightNextDay = false;
   const clock = takeMatch(
     state,
     /(?:(上午|早上|早晨|凌晨|中午|下午|傍晚|晚上|夜里|晚|早)\s*)?(\d{1,2}|[一二三四五六七八九十两零]{1,3})\s*:\s*(\d{1,2})/,
     "time"
   );
   if (clock) {
-    time = toClock(toNumber(clock[2]), toNumber(clock[3]), clock[1] || periodHint || "");
+    const hourValue = toNumber(clock[2]);
+    const period = clock[1] || periodHint;
+    explicitPeriod = period;
+    time = toClock(hourValue, toNumber(clock[3]), period);
+    eveningMidnight = isEveningMidnight(hourValue, period);
   } else {
     const point = takeMatch(
       state,
-      /(?:(上午|早上|早晨|凌晨|中午|下午|傍晚|晚上|夜里|晚|早)\s*)?(\d{1,2}|[一二三四五六七八九十两零]{1,3})\s*(?:点|时)(?:\s*(半|[0-5]?\d\s*分?|[一二三四五六七八九十两]{1,3}\s*分?))?/,
+      /(?:(上午|早上|早晨|凌晨|中午|下午|傍晚|晚上|夜里|晚|早)\s*)?(\d{1,2}|[一二三四五六七八九十两零]{1,3})\s*(?:点|时)\s*(?:整)?\s*(半|一刻|三刻|[0-5]?\d\s*分?|[一二三四五六七八九十两]{1,3}\s*分?)?/,
       "time"
     );
     if (point) {
-      time = toClock(toNumber(point[2]), toMinute(point[3]), point[1] || periodHint || "");
+      const hourValue = toNumber(point[2]);
+      const period = point[1] || periodHint;
+      explicitPeriod = period;
+      if (hourValue === 24 && toMinute(point[3]) === 0) {
+        // 「24 点」按次日零点处理
+        time = "00:00";
+        midnightNextDay = true;
+      } else {
+        time = toClock(hourValue, toMinute(point[3]), period);
+        eveningMidnight = isEveningMidnight(hourValue, period);
+      }
     }
   }
   if (!time) {
-    // 只有时段没有具体时刻：清掉标题里的「上午/晚上」等词，时间留空表示全天
-    takeMatch(state, /(上午|早上|早晨|凌晨|中午|下午|傍晚|晚上|夜里)/, "time");
+    // 只有时段没有具体时刻：按时间段给一个默认时间，时间留空表示全天
+    const hintName = periodHint || "";
+    if (hintName) {
+      time = PERIOD_DEFAULT_TIME[hintName] || "";
+      explicitPeriod = hintName;
+    } else {
+      const period = takeMatch(state, /(上午|早上|早晨|凌晨|中午|下午|傍晚|晚上|夜里)/, "time");
+      if (period) {
+        explicitPeriod = period[1];
+        time = PERIOD_DEFAULT_TIME[period[1]] || "";
+      }
+    }
   }
   if (!time && autoTime) time = autoTime;
+
+  // 只写时刻且没写日期：下午/晚上口语里的 1~6 点按下午理解，避免排到明天凌晨
+  if (time && !explicitPeriod && !dateStr && current.getHours() >= 7) {
+    const hourValue = Number(time.slice(0, 2));
+    if (hourValue >= 1 && hourValue <= 6) {
+      const pmHour = hourValue + 12;
+      const pmCandidate = new Date(today.getFullYear(), today.getMonth(), today.getDate(), pmHour, Number(time.slice(3, 5)));
+      if (pmCandidate.getTime() > current.getTime()) time = pad2(pmHour) + time.slice(2);
+    }
+  }
 
   if (takeMatch(state, /紧急|很急|马上|立刻/, "priority")) {
     priority = 3;
@@ -316,21 +468,28 @@ export function parseQuickAdd(rawText, now) {
   let finalDate = dateStr;
   if (repeat === "weekly") {
     if (weekdays.length === 0) weekdays = [weekdayOf(dateStr || todayStr)];
-    finalDate = nextWeeklyDate(today, weekdays);
+    finalDate = nextWeeklyDate(today, weekdays, time, current);
   } else if (repeat === "monthly") {
     const day = monthDay || (dateStr ? Number(dateStr.slice(8, 10)) : today.getDate());
-    finalDate = nextMonthlyDate(today, day);
+    finalDate = nextMonthlyDate(today, day, time, current);
   } else if (!finalDate) {
     if (time) {
-      const candidate = new Date(today.getFullYear(), today.getMonth(), today.getDate(), Number(time.slice(0, 2)), Number(time.slice(3, 5)));
-      finalDate = formatDate(candidate.getTime() > current.getTime() ? today : new Date(today.getTime() + 86400000));
+      const candidate = combineDate(today, time);
+      finalDate = candidate.getTime() > current.getTime() ? todayStr : formatDate(addDays(today, 1));
     } else {
       finalDate = todayStr;
     }
   }
-  if (repeat === "once" && weekdayOnly && time && finalDate === todayStr) {
-    const candidate = new Date(today.getFullYear(), today.getMonth(), today.getDate(), Number(time.slice(0, 2)), Number(time.slice(3, 5)));
-    if (candidate.getTime() <= current.getTime()) finalDate = formatDate(new Date(today.getTime() + 7 * 86400000));
+  // 写了日期的「晚上 12 点 / 24 点」算次日零点；没写日期时上面的顺延逻辑已经处理
+  if ((eveningMidnight || midnightNextDay) && dateStr && finalDate) {
+    finalDate = formatDate(addDays(parseDate(finalDate), 1));
+  }
+  // 仅一次且时间已过：顺延到下一次（周几顺延一周，其他顺延一天）
+  if (repeat === "once" && time && finalDate) {
+    const due = combineDate(parseDate(finalDate), time);
+    if (due.getTime() <= current.getTime()) {
+      finalDate = formatDate(addDays(parseDate(finalDate), weekdayOnly ? 7 : 1));
+    }
   }
 
   return {

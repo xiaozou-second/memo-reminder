@@ -1,6 +1,6 @@
 // 界面渲染与通用弹层组件
 
-import { WEEKDAY_LABELS, formatDate, dueAt, friendlyDate, repeatLabel, todayItems, nextOccurrence, isDone, occursOn, hasTime, pad2 } from "./reminders.js";
+import { WEEKDAY_LABELS, formatDate, dueAt, friendlyDate, repeatLabel, todayItems, nextOccurrence, isDone, occursOn, hasTime, isOverdueRow, pastDueItems, overdueDays, pad2 } from "./reminders.js";
 import { PRIORITY_LABELS } from "./quick-add.js";
 
 export const els = {
@@ -19,6 +19,18 @@ export const els = {
   todayCountLabel: document.getElementById("today-count-label"),
   todayList: document.getElementById("today-list"),
   todayEmpty: document.getElementById("today-empty"),
+  todayNotice: document.getElementById("today-notice"),
+  todayNoticeText: document.getElementById("today-notice-text"),
+  todayNoticeAction: document.getElementById("today-notice-action"),
+  overdueHead: document.getElementById("overdue-head"),
+  overdueCount: document.getElementById("overdue-count"),
+  todayOverdue: document.getElementById("today-overdue"),
+  reminderBanner: document.getElementById("reminder-banner"),
+  reminderTitle: document.getElementById("reminder-title"),
+  reminderMeta: document.getElementById("reminder-meta"),
+  reminderSnooze: document.getElementById("reminder-snooze"),
+  reminderDone: document.getElementById("reminder-done"),
+  reminderClose: document.getElementById("reminder-close"),
   quickOverlay: document.getElementById("quick-overlay"),
   quickMore: document.getElementById("quick-more"),
   quickAddForm: document.getElementById("quick-add-form"),
@@ -67,6 +79,7 @@ export const els = {
   settingExactDot: document.getElementById("setting-exact-dot"),
   settingExactDesc: document.getElementById("setting-exact-desc"),
   settingExactBtn: document.getElementById("setting-exact-btn"),
+  settingTestBtn: document.getElementById("setting-test-btn"),
   settingScheduled: document.getElementById("setting-scheduled"),
   settingVersion: document.getElementById("setting-version"),
   settingClear: document.getElementById("setting-clear"),
@@ -184,21 +197,30 @@ function repeatIcon(repeat) {
   return "repeat";
 }
 
+function monthDayLabel(dateStr) {
+  const parts = String(dateStr).split("-").map(Number);
+  return parts[1] + "月" + parts[2] + "日";
+}
+
 function taskRow(row, now, options) {
   const settings = options || {};
   const item = row.item;
   const timed = hasTime(item);
-  const overdue = timed && !row.done && row.due && row.due < now;
+  const todayStr = formatDate(now);
+  const pastDate = row.date < todayStr;
+  const overdue = isOverdueRow(row, now);
   const className = "task" + (row.done ? " is-done" : "") + (overdue ? " is-overdue" : "");
   const meta = [];
   if (item.priority > 0) {
     meta.push('<span class="prio prio--' + item.priority + '">' + icon("flag") + "</span>");
   }
+  if (pastDate) meta.push('<span class="task__date">' + esc(monthDayLabel(row.date)) + "</span>");
   meta.push('<span class="task__time">' + (timed ? esc(item.time) : "全天") + "</span>");
   meta.push('<span class="tag">' + esc(repeatLabel(item)) + "</span>");
   if (row.done) meta.push('<span class="tag tag--ok">完成</span>');
-  else if (overdue) meta.push('<span class="tag tag--warn">已过时</span>');
-  else if (timed && settings.relative) meta.push('<span class="task__status">' + esc(timeLeftLabel(row.due, now)) + "</span>");
+  else if (overdue) {
+    meta.push('<span class="tag tag--warn">' + (pastDate ? "过期 " + overdueDays(row.date, now) + " 天" : "已过时") + "</span>");
+  } else if (timed && settings.relative) meta.push('<span class="task__status">' + esc(timeLeftLabel(row.due, now)) + "</span>");
   if (item.note) meta.push('<span class="task__note">' + esc(item.note) + "</span>");
   return (
     '<li class="' + className + '" data-id="' + esc(item.id) + '" data-date="' + esc(row.date) + '">' +
@@ -228,38 +250,112 @@ function calendarRows(items, dateStr) {
     });
 }
 
+// 通知/精确闹钟/排程没就绪时，在今日页顶部提示，避免「设了提醒却收不到」
+function renderTodayNotice(state, now) {
+  const status = state.nativeStatus || { available: false };
+  const timedItems = state.items.some((item) => hasTime(item));
+  let text = "";
+  let action = "";
+  let kind = "";
+  if (status.available) {
+    if (status.notifications !== "granted") {
+      text = status.notifications === "denied" ? "通知权限被拒绝，到点收不到提醒" : "通知未开启，到点可能收不到提醒";
+      action = status.notifications === "denied" ? "去设置" : "开启";
+      kind = "notify";
+    } else if (timedItems && Number(state.scheduledCount) === 0) {
+      text = "系统提醒还没排上，点什么都没响多半是这里";
+      action = "重排";
+      kind = "resync";
+    } else if (status.exact === "denied") {
+      text = "未允许精确闹钟，省电模式下提醒可能晚几分钟";
+      action = "去授权";
+      kind = "exact";
+    }
+  } else if (timedItems && "Notification" in window && Notification.permission !== "granted") {
+    text = Notification.permission === "denied" ? "浏览器通知被拒绝，关掉页面就收不到提醒" : "浏览器通知未开启，关掉页面就收不到提醒";
+    action = "开启";
+    kind = "notify";
+  }
+  setText(els.todayNoticeText, text);
+  setText(els.todayNoticeAction, action);
+  if (kind) els.todayNotice.dataset.notice = kind;
+  else els.todayNotice.removeAttribute("data-notice");
+  setHidden(els.todayNotice, !kind);
+}
+
 function renderToday(state, now, precomputedRows) {
   const rows = precomputedRows || todayItems(state.items, now);
   setText(els.greet, greeting(now));
   setText(els.todayDate, fullDateLabel(now));
   const total = rows.length;
   const done = rows.filter((row) => row.done).length;
-  const pendingRows = rows.filter((row) => !row.done);
-  const pending = pendingRows.length;
+  const pending = total - done;
+  const todayOverdue = rows.filter((row) => isOverdueRow(row, now));
+  const upcoming = rows.filter((row) => !isOverdueRow(row, now));
+  const overdueRows = todayOverdue.concat(pastDueItems(state.items, now));
   updateRing(done, total);
-  setText(
-    els.todaySummary,
-    total === 0 ? "今天还没有安排" : pending === 0 ? "今天的安排都完成了" : "还有 " + pending + " 件事要做"
-  );
-  const overdue = pendingRows.filter((row) => row.due && row.due < now).length;
-  setText(
-    els.todayHint,
-    total === 0
-      ? "点右下角 +，试试「明天 9 点交房租」"
-      : overdue > 0
-      ? "有 " + overdue + " 件已经到时间了"
-      : "按时间顺序完成它们吧"
-  );
+  let summary;
+  if (total === 0 && overdueRows.length === 0) summary = "今天还没有安排";
+  else if (pending === 0 && overdueRows.length === 0) summary = "今天的安排都完成了";
+  else if (pending === 0) summary = "今天的安排都完成了，还有 " + overdueRows.length + " 件过期";
+  else summary = "还有 " + pending + " 件事要做" + (overdueRows.length > 0 ? " · " + overdueRows.length + " 件已过期" : "");
+  setText(els.todaySummary, summary);
+  let hint;
+  if (overdueRows.length > 0) hint = "过期提醒在下方，也可以补完成或改时间";
+  else if (total === 0) hint = "点右下角 +，试试「明天 9 点交房租」";
+  else hint = "按时间顺序完成它们吧";
+  setText(els.todayHint, hint);
   setText(els.todayCountLabel, total + " 件");
-  setHidden(els.todayEmpty, total !== 0);
-  setHidden(els.todayList, total === 0);
-  setHtml(els.todayList, rows.map((row) => taskRow(row, now, { relative: true })).join(""));
+  const empty = total === 0 && overdueRows.length === 0;
+  setHidden(els.todayEmpty, !empty);
+  setHidden(els.todayList, upcoming.length === 0);
+  setHtml(els.todayList, upcoming.map((row) => taskRow(row, now, { relative: true })).join(""));
+  setHidden(els.overdueHead, overdueRows.length === 0);
+  setHidden(els.todayOverdue, overdueRows.length === 0);
+  setText(els.overdueCount, overdueRows.length + " 件");
+  setHtml(els.todayOverdue, overdueRows.map((row) => taskRow(row, now, { relative: false })).join(""));
+  renderTodayNotice(state, now);
+}
+
+export function renderReminderBanner(state, hit) {
+  if (!hit) {
+    hideReminderBanner();
+    return;
+  }
+  const item = hit.item;
+  setText(els.reminderTitle, item.title);
+  const meta = [];
+  meta.push(hit.missed ? "错过的提醒" : "到点了");
+  meta.push(hasTime(item) ? item.time : "全天");
+  if (item.note) meta.push(item.note);
+  setText(els.reminderMeta, meta.join(" · "));
+  els.reminderBanner.hidden = false;
+  const reveal = () => els.reminderBanner.classList.add("is-open");
+  if (typeof window.requestAnimationFrame === "function") window.requestAnimationFrame(reveal);
+  else reveal();
+  window.setTimeout(reveal, 60);
+}
+
+export function hideReminderBanner() {
+  els.reminderBanner.classList.remove("is-open");
+  window.setTimeout(() => {
+    if (!els.reminderBanner.classList.contains("is-open")) els.reminderBanner.hidden = true;
+  }, 240);
+}
+
+export function isReminderBannerOpen() {
+  return !els.reminderBanner.hidden && els.reminderBanner.classList.contains("is-open");
 }
 
 function planTimeText(item, dateStr, now) {
   const dateText = dateStr === formatDate(now) ? "今天" : friendlyDate(dateStr, now);
   return dateText + (hasTime(item) ? " " + item.time : " 全天");
 }
+
+// 计划页排序：待办按时间靠前，今天已到点/往期过期靠后，已完成再靠后
+const PLAN_ORDER_OVERDUE = 2.9e12;
+const PLAN_ORDER_INACTIVE = 3e12;
+const PLAN_ORDER_DONE = 4e12;
 
 function planSummary(item, now) {
   const todayStr = formatDate(now);
@@ -268,24 +364,28 @@ function planSummary(item, now) {
     const due = dueAt(item, item.date);
     const when = planTimeText(item, item.date, now);
     if (item.date < todayStr) {
-      return { text: when + (done ? " · 已完成" : " · 已过期"), tone: done ? "ok" : "muted", order: done ? 4e12 : 3e12 };
+      return {
+        text: when + (done ? " · 已完成" : " · 已过期"),
+        tone: done ? "ok" : "warn",
+        order: done ? PLAN_ORDER_DONE : PLAN_ORDER_INACTIVE,
+      };
     }
     const overdue = !done && item.date === todayStr && due && due < now;
     return {
       text: when + (done ? " · 已完成" : overdue ? " · 已到时间" : ""),
       tone: done ? "ok" : overdue ? "warn" : "",
-      order: done ? 3e12 : due ? due.getTime() : now.getTime(),
+      order: done ? PLAN_ORDER_DONE : overdue ? PLAN_ORDER_OVERDUE : due ? due.getTime() : now.getTime(),
     };
   }
   const next = nextOccurrence(item, now);
   if (!next) {
-    return { text: "已完成", tone: "ok", order: 3e12 };
+    return { text: "已完成", tone: "ok", order: PLAN_ORDER_DONE };
   }
   const overdue = next.offset === 0 && next.due && next.due < now;
   return {
     text: "下一次 " + friendlyDate(next.date, now) + (hasTime(item) ? " " + item.time : " 全天"),
     tone: overdue ? "warn" : "",
-    order: next.due ? next.due.getTime() : now.getTime(),
+    order: overdue ? PLAN_ORDER_OVERDUE : next.due ? next.due.getTime() : now.getTime(),
   };
 }
 
@@ -388,7 +488,7 @@ function renderSettings(state) {
     els.settingExactDesc.textContent = exactOk ? "已允许精确闹钟，到点更准时" : "未允许精确闹钟，系统省电时可能延迟";
     els.settingExactBtn.textContent = exactOk ? "已允许" : "去授权";
     els.settingScheduled.textContent = (Number(status.scheduled) || state.scheduledCount || 0) + " 条 · 覆盖未来 31 天";
-    els.settingVersion.textContent = "备忘提醒 1.3.1 · Android" + (status.api ? " · API " + status.api : "");
+    els.settingVersion.textContent = "备忘提醒 1.3.2 · Android" + (status.api ? " · API " + status.api : "");
   } else {
     const supported = "Notification" in window;
     const permission = supported ? Notification.permission : "unsupported";
@@ -402,15 +502,15 @@ function renderSettings(state) {
     els.settingNotifyBtn.textContent = granted ? "已开启" : "开启";
     els.settingExact.hidden = true;
     els.settingScheduled.textContent = "网页预览不排系统通知";
-    els.settingVersion.textContent = "备忘提醒 1.3.1 · 网页预览";
+    els.settingVersion.textContent = "备忘提醒 1.3.2 · 网页预览";
   }
 }
 
-function renderTabs(state, rows) {
+function renderTabs(state, rows, now) {
   els.tabbar.querySelectorAll("[data-view]").forEach((button) => {
     button.classList.toggle("is-active", button.dataset.view === state.view);
   });
-  const pending = rows.filter((row) => !row.done).length;
+  const pending = rows.filter((row) => !row.done).length + pastDueItems(state.items, now).length;
   const badge = els.tabbar.querySelector('[data-view="today"] .tab__badge');
   if (badge) {
     setText(badge, String(pending));
@@ -539,11 +639,11 @@ export function render(state, now) {
   } else {
     renderToday(state, current, rows);
   }
-  renderTabs(state, rows);
+  renderTabs(state, rows, current);
   if (!els.editorOverlay.hidden) renderForm(state, current);
   renderQuickAdd(state, current);
   els.fab.hidden = state.view === "settings";
-  const pending = rows.filter((row) => !row.done).length;
+  const pending = rows.filter((row) => !row.done).length + pastDueItems(state.items, current).length;
   document.title = pending > 0 ? "(" + pending + ") 备忘提醒" : "备忘提醒";
 }
 

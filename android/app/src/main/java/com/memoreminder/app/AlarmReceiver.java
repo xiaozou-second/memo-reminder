@@ -7,12 +7,18 @@ import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.media.AudioAttributes;
+import android.net.Uri;
 import android.os.Build;
+import android.provider.Settings;
 import android.util.Log;
 
 public class AlarmReceiver extends BroadcastReceiver {
-    public static final String CHANNEL_ID = "reminders";
-    public static final String CHANNEL_FULLSCREEN_ID = "reminders_fullscreen";
+    public static final String CHANNEL_ID = "reminders_v2";
+    public static final String CHANNEL_FULLSCREEN_ID = "reminders_fullscreen_v2";
+    public static final String CHANNEL_SILENT_ID = "reminders_silent_v2";
+    public static final String ACTION_SNOOZE = "com.memoreminder.app.SNOOZE";
+    private static final long SNOOZE_DELAY_MS = 5L * 60L * 1000L;
 
     @Override
     public void onReceive(Context context, Intent intent) {
@@ -26,14 +32,25 @@ public class AlarmReceiver extends BroadcastReceiver {
         if (body == null) body = "";
         if (time == null) time = "";
 
+        NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (ACTION_SNOOZE.equals(intent.getAction())) {
+            AlarmScheduler.scheduleSnooze(context, notificationId, title, body, time, SNOOZE_DELAY_MS);
+            if (manager != null) manager.cancel(notificationId);
+            return;
+        }
+        if (manager == null) return;
+
         ReminderSettings settings = ReminderSettings.load(context);
         boolean fullscreenMode = ReminderSettings.MODE_FULLSCREEN.equals(settings.mode());
         boolean fullScreenAllowed = fullscreenMode && canUseFullScreenIntent(context);
-        String channelId = fullScreenAllowed ? CHANNEL_FULLSCREEN_ID : CHANNEL_ID;
+        boolean silent = !settings.sound() || settings.vibrationMs() == 0;
+        String channelId;
+        if (fullScreenAllowed) {
+            channelId = CHANNEL_FULLSCREEN_ID;
+        } else {
+            channelId = silent ? CHANNEL_SILENT_ID : CHANNEL_ID;
+        }
         createChannel(context, channelId, settings);
-
-        NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (manager == null) return;
 
         PendingIntent reminderIntent = reminderPendingIntent(context, title, body, time, at, notificationId);
         PendingIntent contentIntent = fullscreenMode
@@ -54,6 +71,10 @@ public class AlarmReceiver extends BroadcastReceiver {
         if (fullScreenAllowed) {
             builder.setFullScreenIntent(reminderIntent, true);
         }
+        // 通知上直接「稍后 5 分钟」，不打开 App 也能延后提醒
+        builder.addAction(new Notification.Action.Builder(
+                R.drawable.ic_notification, "稍后 5 分钟",
+                snoozePendingIntent(context, title, body, time, at, notificationId)).build());
         try {
             manager.notify(notificationId, builder.build());
         } catch (SecurityException error) {
@@ -83,6 +104,19 @@ public class AlarmReceiver extends BroadcastReceiver {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
+    private static PendingIntent snoozePendingIntent(Context context, String title, String body,
+                                                     String time, long at, int notificationId) {
+        Intent snoozeIntent = new Intent(context, AlarmReceiver.class);
+        snoozeIntent.setAction(ACTION_SNOOZE);
+        snoozeIntent.putExtra(AlarmScheduler.EXTRA_TITLE, title);
+        snoozeIntent.putExtra(AlarmScheduler.EXTRA_BODY, body);
+        snoozeIntent.putExtra(AlarmScheduler.EXTRA_TIME, time);
+        snoozeIntent.putExtra(AlarmScheduler.EXTRA_AT, at);
+        snoozeIntent.putExtra(AlarmScheduler.EXTRA_ID, notificationId);
+        return PendingIntent.getBroadcast(context, notificationId, snoozeIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
     /** API 34+ 全屏通知需要用户/系统授权；低版本默认允许。 */
     public static boolean canUseFullScreenIntent(Context context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return true;
@@ -92,22 +126,39 @@ public class AlarmReceiver extends BroadcastReceiver {
 
     public static void createChannels(Context context) {
         ReminderSettings settings = ReminderSettings.load(context);
+        // 清理 1.3.1 及以前用过的旧渠道，避免系统设置里出现重复的「提醒」
+        NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (manager != null) {
+            manager.deleteNotificationChannel("reminders");
+            manager.deleteNotificationChannel("reminders_fullscreen");
+        }
         createChannel(context, CHANNEL_ID, settings);
         createChannel(context, CHANNEL_FULLSCREEN_ID, settings);
+        createChannel(context, CHANNEL_SILENT_ID, settings);
     }
 
     public static void createChannel(Context context, String channelId, ReminderSettings settings) {
         NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (manager == null) return;
         boolean vibrate = settings == null || settings.vibrationMs() != 0;
+        if (CHANNEL_SILENT_ID.equals(channelId)) {
+            NotificationChannel channel = new NotificationChannel(
+                    CHANNEL_SILENT_ID, "提醒（静音）", NotificationManager.IMPORTANCE_HIGH);
+            channel.setDescription("设置了静音或关闭震动时的到点提醒");
+            channel.enableVibration(false);
+            channel.setSound(null, null);
+            channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+            manager.createNotificationChannel(channel);
+            return;
+        }
         if (CHANNEL_FULLSCREEN_ID.equals(channelId)) {
             NotificationChannel channel = new NotificationChannel(
                     CHANNEL_FULLSCREEN_ID, "全屏提醒", NotificationManager.IMPORTANCE_HIGH);
             channel.setDescription("到点全屏弹窗提醒");
-            channel.enableVibration(vibrate);
-            channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
-            // 铃声由 ReminderActivity 播放，避免与通知音重复
+            // 铃声与震动由全屏 ReminderActivity 负责，避免重复
+            channel.enableVibration(false);
             channel.setSound(null, null);
+            channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
             manager.createNotificationChannel(channel);
             return;
         }
@@ -115,6 +166,15 @@ public class AlarmReceiver extends BroadcastReceiver {
                 CHANNEL_ID, "提醒", NotificationManager.IMPORTANCE_HIGH);
         channel.setDescription("到点提醒通知");
         channel.enableVibration(vibrate);
+        if (vibrate) channel.setVibrationPattern(new long[]{0L, 260L, 200L, 260L});
+        AudioAttributes attributes = new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build();
+        Uri sound = Settings.System.DEFAULT_NOTIFICATION_URI;
+        channel.setSound(sound, attributes);
+        channel.enableLights(true);
+        channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
         manager.createNotificationChannel(channel);
     }
 }

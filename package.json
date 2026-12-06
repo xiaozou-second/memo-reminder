@@ -1,6 +1,6 @@
 {
   "name": "memo-reminder",
-  "version": "1.3.1",
+  "version": "1.3.2",
   "private": true,
   "type": "module",
   "description": "备忘提醒：移动端 UI + Android APK，支持每天/每周/每月到点提醒与系统通知。",

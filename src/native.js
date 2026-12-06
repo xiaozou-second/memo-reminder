@@ -33,6 +33,17 @@ export function syncNativeAlarms(items, now) {
   }
 }
 
+// 排一条 5 秒后的测试通知，用来确认系统通知链路是否正常
+export function sendTestNotification() {
+  const bridge = nativeBridge();
+  if (!bridge) return false;
+  try {
+    return String(bridge.testNotification()) === "true";
+  } catch (error) {
+    return false;
+  }
+}
+
 export function requestNotificationPermission() {
   const bridge = nativeBridge();
   if (bridge) {

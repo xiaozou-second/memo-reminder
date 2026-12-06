@@ -10,8 +10,26 @@
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
+    <div class="reminder" id="reminder-banner" role="alert" hidden>
+      <span class="reminder__icon"><svg class="icon"><use href="#i-bell"></use></svg></span>
+      <div class="reminder__main">
+        <p class="reminder__title" id="reminder-title"></p>
+        <p class="reminder__meta" id="reminder-meta"></p>
+      </div>
+      <div class="reminder__actions">
+        <button type="button" class="reminder__btn reminder__btn--ghost" id="reminder-snooze">5 分钟后</button>
+        <button type="button" class="reminder__btn reminder__btn--primary" id="reminder-done">完成</button>
+        <button type="button" class="reminder__close" id="reminder-close" aria-label="关闭提醒"><svg class="icon"><use href="#i-close"></use></svg></button>
+      </div>
+    </div>
+
     <div class="app" id="app">
       <section class="view" id="view-today">
+        <button type="button" class="notice" id="today-notice" hidden>
+          <span class="notice__icon" aria-hidden="true"><svg class="icon"><use href="#i-bell-off"></use></svg></span>
+          <span class="notice__text" id="today-notice-text"></span>
+          <span class="notice__action" id="today-notice-action">去开启</span>
+        </button>
         <header class="hero">
           <div class="hero__head">
             <div>
@@ -40,6 +58,11 @@
           <span class="section-head__meta" id="today-count-label">0 件</span>
         </div>
         <ul class="task-list" id="today-list"></ul>
+        <div class="section-head section-head--overdue" id="overdue-head" hidden>
+          <h2>已过期</h2>
+          <span class="section-head__meta" id="overdue-count">0 件</span>
+        </div>
+        <ul class="task-list task-list--overdue" id="today-overdue"></ul>
         <div class="empty" id="today-empty" hidden>
           <div class="empty__art" aria-hidden="true">
             <span class="empty__blob empty__blob--a"></span>
@@ -138,6 +161,14 @@
             <p class="setting__desc" id="setting-scheduled">0 条</p>
           </div>
         </div>
+        <div class="card setting setting--static">
+          <span class="setting__icon setting__icon--sparkle"><svg class="icon"><use href="#i-sparkle"></use></svg></span>
+          <div class="setting__main">
+            <div class="setting__title"><h3>测试提醒</h3></div>
+            <p class="setting__desc">5 秒后发一条通知，检查提醒链路是否正常</p>
+          </div>
+          <button type="button" class="setting__action" id="setting-test-btn">测试</button>
+        </div>
 
         <div class="section-head"><h2>提醒方式</h2></div>
         <div class="card block-card">
@@ -198,7 +229,7 @@
           </div>
         </div>
         <button type="button" class="btn btn--danger-ghost btn--block" id="setting-clear">清空全部提醒</button>
-        <p class="settings-version" id="setting-version">备忘提醒 1.3.1</p>
+        <p class="settings-version" id="setting-version">备忘提醒 1.3.2</p>
       </section>
     </div>
 

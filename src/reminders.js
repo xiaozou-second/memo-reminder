@@ -89,6 +89,29 @@ export function todayItems(items, now) {
     });
 }
 
+// 今天已到点且未完成，或日期已过的仅一次提醒，归入列表底部的「已过期」分组
+export function isOverdueRow(row, now) {
+  if (!row || row.done) return false;
+  const current = now || new Date();
+  if (row.due) return row.due.getTime() < current.getTime();
+  return Boolean(row.date) && row.date < formatDate(current);
+}
+
+// 往期未完成的仅一次提醒，最近的排在最前
+export function pastDueItems(items, now, limit) {
+  const current = now || new Date();
+  const todayStr = formatDate(current);
+  const max = typeof limit === "number" && limit > 0 ? limit : 0;
+  const rows = [];
+  items.forEach((item) => {
+    if (!item || item.repeat !== "once" || !item.date) return;
+    if (item.date >= todayStr || isDone(item, item.date)) return;
+    rows.push({ item: item, date: item.date, due: dueAt(item, item.date), done: false });
+  });
+  rows.sort((a, b) => (a.date === b.date ? 0 : a.date > b.date ? -1 : 1));
+  return max && rows.length > max ? rows.slice(0, max) : rows;
+}
+
 // 已到点但还没提醒过的安排，最多补提醒 graceMs 毫秒
 export function dueNotifications(items, now, fired, graceMs) {
   const current = now || new Date();
@@ -147,6 +170,12 @@ export function repeatLabel(item) {
     default:
       return "未设置";
   }
+}
+
+// 过期了多少天：今天已过点为 0，往期为 1 起
+export function overdueDays(dateStr, now) {
+  const current = now || new Date();
+  return Math.max(0, dayDiff(formatDate(current), dateStr));
 }
 
 export function dayDiff(dateStr, baseDateStr) {
