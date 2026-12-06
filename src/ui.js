@@ -253,7 +253,8 @@ function calendarRows(items, dateStr) {
 // 通知/精确闹钟/排程没就绪时，在今日页顶部提示，避免「设了提醒却收不到」
 function renderTodayNotice(state, now) {
   const status = state.nativeStatus || { available: false };
-  const timedItems = state.items.some((item) => hasTime(item));
+  // 只有「还有下一次」的定时提醒才需要排系统闹钟，全部过期时不要误报
+  const timedItems = state.items.some((item) => hasTime(item) && nextOccurrence(item, now));
   let text = "";
   let action = "";
   let kind = "";
@@ -294,11 +295,14 @@ function renderToday(state, now, precomputedRows) {
   const upcoming = rows.filter((row) => !isOverdueRow(row, now));
   const overdueRows = todayOverdue.concat(pastDueItems(state.items, now));
   updateRing(done, total);
+  // pending 已经包含今天到点的那部分，往期过期要单独算，避免重复计数
+  const pastOverdue = overdueRows.length - todayOverdue.length;
   let summary;
   if (total === 0 && overdueRows.length === 0) summary = "今天还没有安排";
+  else if (total === 0) summary = "今天没有安排，还有 " + overdueRows.length + " 件过期";
   else if (pending === 0 && overdueRows.length === 0) summary = "今天的安排都完成了";
   else if (pending === 0) summary = "今天的安排都完成了，还有 " + overdueRows.length + " 件过期";
-  else summary = "还有 " + pending + " 件事要做" + (overdueRows.length > 0 ? " · " + overdueRows.length + " 件已过期" : "");
+  else summary = "还有 " + pending + " 件事要做" + (pastOverdue > 0 ? " · " + pastOverdue + " 件已过期" : "");
   setText(els.todaySummary, summary);
   let hint;
   if (overdueRows.length > 0) hint = "过期提醒在下方，也可以补完成或改时间";

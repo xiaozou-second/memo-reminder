@@ -44,6 +44,17 @@ export function sendTestNotification() {
   }
 }
 
+// 通知被系统拒绝后，只能去系统设置里重新允许
+export function openNotificationSettings() {
+  const bridge = nativeBridge();
+  if (!bridge) return;
+  try {
+    bridge.openNotificationSettings();
+  } catch (error) {
+    // 忽略桥接异常
+  }
+}
+
 export function requestNotificationPermission() {
   const bridge = nativeBridge();
   if (bridge) {

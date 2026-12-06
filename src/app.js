@@ -3,7 +3,7 @@
 import { WEEKDAY_LABELS, pad2, formatDate, parseDate, occursOn, dueNotifications, weekdayOf, sortedWeekdays, repeatLabel, occurrenceKey, isDone } from "./reminders.js";
 import { parseQuickAdd, describeQuickAdd } from "./quick-add.js";
 import { REPEAT_VALUES, createId, loadFired, loadItems, loadLocalSettings, pruneFired, saveFired, saveItems, saveLocalSettings } from "./store.js";
-import { isNative, readNativeSettings, readNativeStatus, requestBatteryExemption, requestExactAlarmPermission, requestFullScreenPermission, requestNotificationPermission, saveNativeSettings, sendTestNotification, setNativeTheme, syncNativeAlarms, vibrate, webNotify } from "./native.js";
+import { isNative, openNotificationSettings, readNativeSettings, readNativeStatus, requestBatteryExemption, requestExactAlarmPermission, requestFullScreenPermission, requestNotificationPermission, saveNativeSettings, sendTestNotification, setNativeTheme, syncNativeAlarms, vibrate, webNotify } from "./native.js";
 import { askConfirm, closeConfirm, closeEditor, closePicker, closeQuickComposer, els, hideReminderBanner, isConfirmOpen, isEditorOpen, isPickerOpen, isQuickComposerOpen, openEditor, openPicker, openQuickComposer, render, renderForm, renderQuickAdd, renderReminderBanner, setView, toast } from "./ui.js";
 
 const SETTINGS_DEFAULTS = {
@@ -66,6 +66,7 @@ function syncAfterChange() {
   alarmTimer = window.setTimeout(function () {
     alarmTimer = 0;
     refreshAlarms();
+    render(state, new Date());
   }, 180);
 }
 
@@ -234,6 +235,9 @@ async function clearAll() {
   });
   if (!confirmed) return;
   state.items = [];
+  state.reminderQueue = [];
+  state.snoozes = [];
+  if (state.reminder) dismissReminder();
   persist();
   syncAfterChange();
   toast({ title: "已清空", tone: "muted", icon: "trash" });
@@ -434,6 +438,11 @@ function handleNotifyAction() {
   if (isNative()) {
     if (state.nativeStatus.notifications === "granted") {
       toast({ title: "系统通知已开启", tone: "success", icon: "check" });
+      return;
+    }
+    if (state.nativeStatus.notifications === "denied") {
+      openNotificationSettings();
+      toast({ title: "请在系统设置里允许通知" });
       return;
     }
     requestNotificationPermission();
@@ -661,11 +670,14 @@ function processSnoozes(now) {
   const due = state.snoozes.filter((entry) => entry.at <= now.getTime());
   if (due.length === 0) return false;
   state.snoozes = state.snoozes.filter((entry) => entry.at > now.getTime());
+  let pushed = 0;
   due.forEach((entry) => {
     if (isDone(entry.item, entry.date) || !occursOn(entry.item, entry.date)) return;
     state.fired[entry.key] = now.toISOString();
     pushReminder(entry.item, entry.date, entry.key, false);
+    pushed += 1;
   });
+  if (pushed === 0) return false;
   saveFired(state.fired);
   vibrate(220);
   playChime();
@@ -674,6 +686,12 @@ function processSnoozes(now) {
 
 function tick(graceMs) {
   const now = new Date();
+  const dateStr = formatDate(now);
+  // 先跨天清空去重记录，再判断到点，避免 00:00 的提醒先记一次又被清掉、下一轮重复弹
+  if (dateStr !== state.lastDate) {
+    state.fired = {};
+    saveFired(state.fired);
+  }
   const hits = dueNotifications(state.items, now, state.fired, graceMs || 5 * 60 * 1000);
   let changed = false;
   if (hits.length > 0) {
@@ -682,12 +700,6 @@ function tick(graceMs) {
   }
   if (processSnoozes(now)) changed = true;
   state.lastTickAt = now.getTime();
-  const dateStr = formatDate(now);
-  if (dateStr !== state.lastDate) {
-    state.fired = {};
-    pruneFired(state.fired);
-    saveFired(state.fired);
-  }
   const shouldRender = changed || dateStr !== state.lastDate || now.getMinutes() !== state.lastMinute;
   if (shouldRender) {
     render(state, now);

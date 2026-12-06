@@ -483,3 +483,48 @@ test("2月29日顺延到下一个闰年", () => {
   const leapFrom2027 = parseQuickAdd("2月29日 检查", new Date(2027, 0, 10, 9, 0));
   assert.equal(leapFrom2027.date, "2028-02-29");
 });
+
+test("循环提醒的晚上 12 点按次日零点平移", () => {
+  const weekly = parseQuickAdd("每周五晚上12点 周报", NOW);
+  assert.equal(weekly.repeat, "weekly");
+  assert.equal(weekly.time, "00:00");
+  assert.deepEqual(weekly.weekdays, [6]);
+  assert.equal(weekly.date, "2026-12-12");
+
+  const monthly = parseQuickAdd("每月1号晚上12点 还款", NOW);
+  assert.equal(monthly.repeat, "monthly");
+  assert.equal(monthly.time, "00:00");
+  assert.equal(monthly.date, "2027-01-02");
+
+  const lastDay = parseQuickAdd("每月最后一天晚上12点 结账", NOW);
+  assert.equal(lastDay.repeat, "monthly");
+  assert.equal(lastDay.time, "00:00");
+  assert.equal(lastDay.date, "2027-01-01");
+});
+
+test("「每晚」按每天循环解析", () => {
+  const parsed = parseQuickAdd("每晚12点 睡觉", NOW);
+  assert.equal(parsed.repeat, "daily");
+  assert.equal(parsed.time, "00:00");
+  assert.equal(parsed.title, "睡觉");
+  assert.equal(parsed.date, "2026-12-06");
+});
+
+test("「下下周」不带星期也按两周后解析", () => {
+  const parsed = parseQuickAdd("下下周 开会", NOW);
+  assert.equal(parsed.date, "2026-12-14");
+  assert.equal(parsed.title, "开会");
+});
+
+test("只写日号时跳过没有这一天的月份", () => {
+  const june = new Date(2026, 5, 5, 12, 0);
+  const parsed = parseQuickAdd("31号 还款", june);
+  assert.equal(parsed.date, "2026-07-31");
+  assert.equal(parsed.title, "还款");
+});
+
+test("不存在的月日（2月30日）落到当月最后一天", () => {
+  const parsed = parseQuickAdd("2月30日 检查", NOW);
+  assert.equal(parsed.date, "2027-02-28");
+  assert.equal(parsed.title, "检查");
+});

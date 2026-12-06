@@ -257,6 +257,23 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void openAppNotificationSettings() {
+        Intent intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+        intent.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+        try {
+            startActivity(intent);
+        } catch (Exception error) {
+            Log.w(TAG, "open notification settings failed", error);
+            try {
+                Intent fallback = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                fallback.setData(Uri.parse("package:" + getPackageName()));
+                startActivity(fallback);
+            } catch (Exception nestedError) {
+                Log.w(TAG, "open app details settings failed", nestedError);
+            }
+        }
+    }
+
     private void openFullScreenIntentSettings() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return;
         try {
@@ -356,6 +373,16 @@ public class MainActivity extends Activity {
                 @Override
                 public void run() {
                     requestNotifications();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void openNotificationSettings() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    openAppNotificationSettings();
                 }
             });
         }

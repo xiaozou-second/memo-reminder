@@ -131,13 +131,23 @@ public final class AlarmScheduler {
         }
         if (titles.size() > 3) text.append(" 等 ").append(titles.size()).append(" 条");
         ReminderSettings settings = ReminderSettings.load(context);
-        AlarmReceiver.createChannel(context, AlarmReceiver.CHANNEL_ID, settings);
+        boolean sound = settings.sound();
+        boolean vibrate = settings.vibrationMs() != 0;
+        String channelId;
+        if (!sound && !vibrate) {
+            channelId = AlarmReceiver.CHANNEL_SILENT_ID;
+        } else if (!sound) {
+            channelId = AlarmReceiver.CHANNEL_VIBRATE_ID;
+        } else {
+            channelId = AlarmReceiver.CHANNEL_ID;
+        }
+        AlarmReceiver.createChannel(context, channelId, settings);
         Intent openIntent = new Intent(context, MainActivity.class);
         openIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent contentIntent = PendingIntent.getActivity(context, MISSED_NOTIFICATION_ID, openIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         try {
-            Notification notification = new Notification.Builder(context, AlarmReceiver.CHANNEL_ID)
+            Notification notification = new Notification.Builder(context, channelId)
                     .setSmallIcon(R.drawable.ic_notification)
                     .setContentTitle("有 " + titles.size() + " 条提醒错过了")
                     .setContentText(text.toString())

@@ -17,6 +17,7 @@ public class AlarmReceiver extends BroadcastReceiver {
     public static final String CHANNEL_ID = "reminders_v2";
     public static final String CHANNEL_FULLSCREEN_ID = "reminders_fullscreen_v2";
     public static final String CHANNEL_SILENT_ID = "reminders_silent_v2";
+    public static final String CHANNEL_VIBRATE_ID = "reminders_vibrate_v2";
     public static final String ACTION_SNOOZE = "com.memoreminder.app.SNOOZE";
     private static final long SNOOZE_DELAY_MS = 5L * 60L * 1000L;
 
@@ -43,12 +44,17 @@ public class AlarmReceiver extends BroadcastReceiver {
         ReminderSettings settings = ReminderSettings.load(context);
         boolean fullscreenMode = ReminderSettings.MODE_FULLSCREEN.equals(settings.mode());
         boolean fullScreenAllowed = fullscreenMode && canUseFullScreenIntent(context);
-        boolean silent = !settings.sound() || settings.vibrationMs() == 0;
+        boolean sound = settings.sound();
+        boolean vibrate = settings.vibrationMs() != 0;
         String channelId;
         if (fullScreenAllowed) {
             channelId = CHANNEL_FULLSCREEN_ID;
+        } else if (!sound && !vibrate) {
+            channelId = CHANNEL_SILENT_ID;
+        } else if (!sound) {
+            channelId = CHANNEL_VIBRATE_ID;
         } else {
-            channelId = silent ? CHANNEL_SILENT_ID : CHANNEL_ID;
+            channelId = CHANNEL_ID;
         }
         createChannel(context, channelId, settings);
 
@@ -135,12 +141,25 @@ public class AlarmReceiver extends BroadcastReceiver {
         createChannel(context, CHANNEL_ID, settings);
         createChannel(context, CHANNEL_FULLSCREEN_ID, settings);
         createChannel(context, CHANNEL_SILENT_ID, settings);
+        createChannel(context, CHANNEL_VIBRATE_ID, settings);
     }
 
     public static void createChannel(Context context, String channelId, ReminderSettings settings) {
         NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (manager == null) return;
         boolean vibrate = settings == null || settings.vibrationMs() != 0;
+        if (CHANNEL_VIBRATE_ID.equals(channelId)) {
+            // 静音但保留震动
+            NotificationChannel channel = new NotificationChannel(
+                    CHANNEL_VIBRATE_ID, "提醒（仅震动）", NotificationManager.IMPORTANCE_HIGH);
+            channel.setDescription("静音但保留震动的到点提醒");
+            channel.enableVibration(true);
+            channel.setVibrationPattern(new long[]{0L, 260L, 200L, 260L});
+            channel.setSound(null, null);
+            channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+            manager.createNotificationChannel(channel);
+            return;
+        }
         if (CHANNEL_SILENT_ID.equals(channelId)) {
             NotificationChannel channel = new NotificationChannel(
                     CHANNEL_SILENT_ID, "提醒（静音）", NotificationManager.IMPORTANCE_HIGH);

@@ -177,6 +177,25 @@ function nextMonthDayDate(today, month, day) {
   return null;
 }
 
+// 「31 号」这类只写日号：找最近一个真的有这一天的月份
+function nextDayOfMonth(today, day) {
+  let year = today.getFullYear();
+  let month = today.getMonth();
+  for (let attempt = 0; attempt < 13; attempt += 1) {
+    const limit = daysInMonth(year, month);
+    if (day <= limit) {
+      const candidate = new Date(year, month, day);
+      if (candidate.getTime() >= today.getTime()) return candidate;
+    }
+    month += 1;
+    if (month > 11) {
+      month = 0;
+      year += 1;
+    }
+  }
+  return null;
+}
+
 // 只清理首尾的填充词与标点，正文里的同形词保持不动
 function cleanTitle(text) {
   let title = text;
@@ -230,8 +249,13 @@ export function parseQuickAdd(rawText, now) {
       if (monthly) {
         repeat = "monthly";
         monthDay = Math.min(31, Math.max(1, toNumber(monthly[1])));
-      } else if (takeMatch(state, /每天|每日|天天/, "repeat")) {
-        repeat = "daily";
+      } else {
+        const daily = takeMatch(state, /每天|每日|天天|每晚|每早/, "repeat");
+        if (daily) {
+          repeat = "daily";
+          if (daily[0] === "每晚") periodHint = "晚上";
+          else if (daily[0] === "每早") periodHint = "早上";
+        }
       }
     }
   }
@@ -317,6 +341,10 @@ export function parseQuickAdd(rawText, now) {
     }
   }
   if (!dateStr) {
+    const afterNextWeekStart = takeMatch(state, /下下(?:个)?(?:周|星期|礼拜)(?![一二三四五六日天1-7])/, "date");
+    if (afterNextWeekStart) dateStr = formatDate(addDays(startOfWeek(today), 14));
+  }
+  if (!dateStr) {
     const nextWeekend = takeMatch(state, /下(?:个)?周末/, "date");
     if (nextWeekend) dateStr = formatDate(addDays(startOfWeek(today), 12));
   }
@@ -369,7 +397,15 @@ export function parseQuickAdd(rawText, now) {
       const day = Number(monthDayMatch[2]);
       if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
         const resolved = nextMonthDayDate(today, month, day);
-        if (resolved) dateStr = formatDate(resolved);
+        if (resolved) {
+          dateStr = formatDate(resolved);
+        } else {
+          // 2月30日这种不存在的日期，按当月最后一天处理
+          const limit = daysInMonth(today.getFullYear(), month - 1);
+          const candidate = new Date(today.getFullYear(), month - 1, Math.min(day, limit));
+          if (candidate.getTime() < today.getTime()) candidate.setFullYear(candidate.getFullYear() + 1);
+          dateStr = formatDate(candidate);
+        }
       }
     }
   }
@@ -386,9 +422,8 @@ export function parseQuickAdd(rawText, now) {
     if (dayOnly) {
       const day = Number(dayOnly[1]);
       if (day >= 1 && day <= 31) {
-        const candidate = new Date(today.getFullYear(), today.getMonth(), day);
-        if (candidate.getTime() < today.getTime()) candidate.setMonth(candidate.getMonth() + 1);
-        dateStr = formatDate(candidate);
+        const candidate = nextDayOfMonth(today, day);
+        if (candidate) dateStr = formatDate(candidate);
       }
     }
   }
@@ -465,12 +500,17 @@ export function parseQuickAdd(rawText, now) {
   let title = cleanTitle(leftover);
   if (!title) title = "提醒";
 
+  // 「晚上 12 点 / 24 点」= 次日零点；循环提醒把星期/日号整体后移一天
+  const afterMidnight = eveningMidnight || midnightNextDay;
   let finalDate = dateStr;
   if (repeat === "weekly") {
     if (weekdays.length === 0) weekdays = [weekdayOf(dateStr || todayStr)];
+    if (afterMidnight) weekdays = sortedWeekdays(weekdays.map((day) => (day + 1) % 7));
     finalDate = nextWeeklyDate(today, weekdays, time, current);
   } else if (repeat === "monthly") {
-    const day = monthDay || (dateStr ? Number(dateStr.slice(8, 10)) : today.getDate());
+    let day = monthDay || (dateStr ? Number(dateStr.slice(8, 10)) : today.getDate());
+    if (afterMidnight) day = day >= 31 ? 1 : day + 1;
+    monthDay = day;
     finalDate = nextMonthlyDate(today, day, time, current);
   } else if (!finalDate) {
     if (time) {
@@ -480,8 +520,8 @@ export function parseQuickAdd(rawText, now) {
       finalDate = todayStr;
     }
   }
-  // 写了日期的「晚上 12 点 / 24 点」算次日零点；没写日期时上面的顺延逻辑已经处理
-  if ((eveningMidnight || midnightNextDay) && dateStr && finalDate) {
+  // 仅一次里写了日期的「晚上 12 点 / 24 点」算次日零点（循环已在上面按天平移）
+  if (afterMidnight && repeat === "once" && dateStr && finalDate) {
     finalDate = formatDate(addDays(parseDate(finalDate), 1));
   }
   // 仅一次且时间已过：顺延到下一次（周几顺延一周，其他顺延一天）
