@@ -5,6 +5,7 @@ import { PRIORITY_LABELS } from "./quick-add.js";
 
 export const els = {
   body: document.body,
+  hero: document.querySelector(".hero"),
   viewToday: document.getElementById("view-today"),
   viewPlans: document.getElementById("view-plans"),
   viewCalendar: document.getElementById("view-calendar"),
@@ -42,6 +43,7 @@ export const els = {
   reminderClose: document.getElementById("reminder-close"),
   quickOverlay: document.getElementById("quick-overlay"),
   quickMore: document.getElementById("quick-more"),
+  quickChips: document.getElementById("quick-chips"),
   quickAddForm: document.getElementById("quick-add-form"),
   quickAddInput: document.getElementById("quick-add-input"),
   quickGhost: document.getElementById("quick-ghost"),
@@ -70,6 +72,7 @@ export const els = {
   settingMode: document.getElementById("setting-mode"),
   settingModeValue: document.getElementById("setting-mode-value"),
   settingVibration: document.getElementById("setting-vibration"),
+  settingRepeatAlert: document.getElementById("setting-repeat-alert"),
   settingSound: document.getElementById("setting-sound"),
   settingFullscreen: document.getElementById("setting-fullscreen"),
   settingFullscreenDot: document.getElementById("setting-fullscreen-dot"),
@@ -318,17 +321,19 @@ function renderToday(state, now, precomputedRows) {
   let summary;
   if (total === 0 && overdueRows.length === 0) summary = "今天还没有安排";
   else if (total === 0) summary = "今天没有安排，还有 " + overdueRows.length + " 件过期";
-  else if (pending === 0 && overdueRows.length === 0) summary = "今天的安排都完成了";
+  else if (pending === 0 && overdueRows.length === 0) summary = "今天的安排都完成了 🎉";
   else if (pending === 0) summary = "今天的安排都完成了，还有 " + overdueRows.length + " 件过期";
   else summary = "还有 " + pending + " 件事要做" + (pastOverdue > 0 ? " · " + pastOverdue + " 件已过期" : "");
   setText(els.todaySummary, summary);
+  const celebrate = total > 0 && pending === 0 && overdueRows.length === 0;
+  if (els.hero) els.hero.classList.toggle("is-celebrate", celebrate);
   // 顶部提示优先展示「下一件」，比固定文案更有用
   const timedNext = upcoming.filter((row) => row.due && row.due > now).sort((a, b) => a.due - b.due)[0];
   const nextRow = timedNext || upcoming.find((row) => !row.due);
   let hint;
   if (overdueRows.length > 0) hint = "过期提醒在下方，也可以补完成或改时间";
   else if (total === 0) hint = "点右下角 +，试试「明天 9 点交房租」";
-  else if (pending === 0) hint = "需要回顾时，点开下方「已完成」";
+  else if (pending === 0) hint = "辛苦啦，点「已完成」可以回看";
   else if (nextRow) {
     const when = nextRow.due ? nextRow.item.time : "全天";
     const left = nextRow.due && nextRow.due > now ? timeLeftLabel(nextRow.due, now) : "";
@@ -538,7 +543,7 @@ function renderSettings(state) {
     els.settingExactDesc.textContent = exactOk ? "已允许精确闹钟，到点更准时" : "未允许精确闹钟，系统省电时可能延迟";
     els.settingExactBtn.textContent = exactOk ? "已允许" : "去授权";
     els.settingScheduled.textContent = (Number(status.scheduled) || state.scheduledCount || 0) + " 条 · 覆盖未来 31 天";
-    els.settingVersion.textContent = "备忘提醒 1.3.4 · Android" + (status.api ? " · API " + status.api : "");
+    els.settingVersion.textContent = "备忘提醒 1.3.5 · Android" + (status.api ? " · API " + status.api : "");
   } else {
     const supported = "Notification" in window;
     const permission = supported ? Notification.permission : "unsupported";
@@ -552,7 +557,7 @@ function renderSettings(state) {
     els.settingNotifyBtn.textContent = granted ? "已开启" : "开启";
     els.settingExact.hidden = true;
     els.settingScheduled.textContent = "网页预览不排系统通知";
-    els.settingVersion.textContent = "备忘提醒 1.3.4 · 网页预览";
+    els.settingVersion.textContent = "备忘提醒 1.3.5 · 网页预览";
   }
 }
 
@@ -684,6 +689,10 @@ function renderReminderSettings(state) {
   els.settingOverlayDot.className = "dot" + (overlay ? " is-on" : " is-off");
   els.settingOverlayDesc.textContent = overlay ? "已允许，亮屏时也会弹出提醒界面" : "未允许，亮屏时只能收到通知";
   els.settingOverlayBtn.textContent = overlay ? "已允许" : "去授权";
+  const repeatAlert = typeof settings.repeatAlertMinutes === "number" ? settings.repeatAlertMinutes : 5;
+  els.settingRepeatAlert.querySelectorAll("[data-repeat-alert]").forEach((button) => {
+    button.classList.toggle("is-active", Number(button.dataset.repeatAlert) === repeatAlert);
+  });
   const theme = state.theme === "dark" || state.theme === "light" ? state.theme : "system";
   els.settingThemeValue.textContent = theme === "dark" ? "深色" : theme === "light" ? "浅色" : "跟随系统";
   els.settingTheme.querySelectorAll("[data-theme-mode]").forEach((button) => {

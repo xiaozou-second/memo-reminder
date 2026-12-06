@@ -25,12 +25,17 @@ public class AlarmReceiver extends BroadcastReceiver {
     public static final String CHANNEL_VIBRATE_ID = "reminders_vibrate_v2";
     public static final String ACTION_SNOOZE = "com.memoreminder.app.SNOOZE";
     public static final String ACTION_COMPLETE = "com.memoreminder.app.COMPLETE";
+    public static final String ACTION_NAG = "com.memoreminder.app.NAG";
     public static final String EXTRA_FORCE_POPUP = "force_popup";
+    public static final String EXTRA_NAG_COUNT = "nag_count";
+    public static final String EXTRA_NAG_MINUTES = "nag_minutes";
     private static final long SNOOZE_DELAY_MS = 5L * 60L * 1000L;
+    private static final int MAX_NAGS = 2;
 
     @Override
     public void onReceive(Context context, Intent intent) {
         if (intent == null) return;
+        String action = intent.getAction();
         String title = intent.getStringExtra(AlarmScheduler.EXTRA_TITLE);
         String body = intent.getStringExtra(AlarmScheduler.EXTRA_BODY);
         String time = intent.getStringExtra(AlarmScheduler.EXTRA_TIME);
@@ -43,24 +48,39 @@ public class AlarmReceiver extends BroadcastReceiver {
         if (key == null) key = "";
 
         NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-        // 通知上的「稍后 5 分钟」
-        if (ACTION_SNOOZE.equals(intent.getAction())) {
+        // 通知上的「稍后 5 分钟」：记下已处理，避免重复提醒继续响
+        if (ACTION_SNOOZE.equals(action)) {
+            ReminderState.markHandled(context, key);
             AlarmScheduler.scheduleSnooze(context, notificationId, title, body, time, SNOOZE_DELAY_MS, key);
             if (manager != null) manager.cancel(notificationId);
             return;
         }
-        // 通知 / 弹窗 / 通知栏按钮上的「完成」：先记在原生侧，下次打开 App 时同步给页面
-        if (ACTION_COMPLETE.equals(intent.getAction())) {
+        // 「完成」：记录完成，下次打开 App 同步进提醒列表
+        if (ACTION_COMPLETE.equals(action)) {
             ReminderState.recordCompletion(context, key);
             if (manager != null) manager.cancel(notificationId);
             return;
         }
         if (manager == null) return;
 
+        boolean isNag = ACTION_NAG.equals(action);
+        int nagCount = intent.getIntExtra(EXTRA_NAG_COUNT, 0);
+        if (isNag && (ReminderState.isHandled(context, key) || nagCount > MAX_NAGS)) return;
+        int repeatMinutes = intent.getIntExtra(EXTRA_NAG_MINUTES, 0);
+        if (repeatMinutes <= 0) repeatMinutes = ReminderSettings.load(context).repeatAlertMinutes();
+        postReminder(context, title, body, time, at, notificationId, key,
+                intent.getBooleanExtra(EXTRA_FORCE_POPUP, false), isNag, nagCount, repeatMinutes);
+    }
+
+    /** 统一发送一条提醒（首次到点与重复提醒共用）。 */
+    private static void postReminder(Context context, String title, String body, String time, long at,
+                                     int notificationId, String key, boolean forcePopup,
+                                     boolean isNag, int nagCount, int repeatMinutes) {
+        NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (manager == null) return;
         ReminderSettings settings = ReminderSettings.load(context);
         boolean fullscreenMode = ReminderSettings.MODE_FULLSCREEN.equals(settings.mode());
         boolean fullScreenAllowed = fullscreenMode && canUseFullScreenIntent(context);
-        boolean forcePopup = intent.getBooleanExtra(EXTRA_FORCE_POPUP, false);
         boolean appVisible = isAppForeground(context);
 
         Intent reminderIntent = reminderActivityIntent(context, title, body, time, at, notificationId, key);
@@ -75,13 +95,14 @@ public class AlarmReceiver extends BroadcastReceiver {
         if (launched) {
             // 弹窗自己会响铃/震动，通知走静音渠道避免重复
             channelId = CHANNEL_SILENT_ID;
-        } else if (fullScreenAllowed) {
-            channelId = CHANNEL_FULLSCREEN_ID;
         } else if (!sound && !vibrate) {
             channelId = CHANNEL_SILENT_ID;
         } else if (!sound) {
             channelId = CHANNEL_VIBRATE_ID;
+        } else if (fullScreenAllowed && !isNag) {
+            channelId = CHANNEL_FULLSCREEN_ID;
         } else {
+            // 重复提醒即使开着全屏弹窗也要走正常渠道，保证再次响铃
             channelId = CHANNEL_ID;
         }
         createChannel(context, channelId, settings);
@@ -92,11 +113,12 @@ public class AlarmReceiver extends BroadcastReceiver {
 
         Notification.Builder builder = new Notification.Builder(context, channelId)
                 .setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle(title)
+                .setContentTitle(isNag ? title + "（仍在等你）" : title)
                 .setContentText(body)
                 .setStyle(new Notification.BigTextStyle().bigText(body))
                 .setAutoCancel(!fullscreenMode)
                 .setOngoing(fullscreenMode)
+                .setOnlyAlertOnce(false)
                 .setShowWhen(true)
                 .setWhen(at)
                 .setCategory(Notification.CATEGORY_ALARM)
@@ -119,8 +141,15 @@ public class AlarmReceiver extends BroadcastReceiver {
             manager.notify(notificationId, builder.build());
         } catch (SecurityException error) {
             Log.w("MemoReminder", "notification permission missing", error);
+            return;
         } catch (Exception error) {
             Log.w("MemoReminder", "notification failed", error);
+            return;
+        }
+        // 没处理就隔一段时间再提醒（默认 5 分钟，最多 2 次）
+        if (repeatMinutes > 0 && (isNag ? nagCount : 0) < MAX_NAGS) {
+            AlarmScheduler.scheduleNag(context, notificationId, title, body, time, at, key,
+                    isNag ? nagCount + 1 : 1, repeatMinutes);
         }
     }
 

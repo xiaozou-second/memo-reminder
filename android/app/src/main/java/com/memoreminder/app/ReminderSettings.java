@@ -14,6 +14,7 @@ public final class ReminderSettings {
     private static final String KEY_VIBRATION = "vibrationMs";
     private static final String KEY_SOUND = "sound";
     private static final String KEY_KEEP_ALIVE = "keepAlive";
+    private static final String KEY_REPEAT_ALERT = "repeatAlertMinutes";
 
     public static final String MODE_NOTIFICATION = "notification";
     public static final String MODE_FULLSCREEN = "fullscreen";
@@ -21,6 +22,7 @@ public final class ReminderSettings {
     public static final int DEFAULT_VIBRATION_MS = 1200;
     public static final boolean DEFAULT_SOUND = true;
     public static final boolean DEFAULT_KEEP_ALIVE = false;
+    public static final int DEFAULT_REPEAT_ALERT = 5;
     private static final int MAX_VIBRATION_MS = 60000;
 
     private final SharedPreferences prefs;
@@ -50,6 +52,12 @@ public final class ReminderSettings {
         return prefs.getBoolean(KEY_KEEP_ALIVE, DEFAULT_KEEP_ALIVE);
     }
 
+    /** 到点没处理时重复提醒的间隔（分钟），0 表示关闭。 */
+    public int repeatAlertMinutes() {
+        int value = prefs.getInt(KEY_REPEAT_ALERT, DEFAULT_REPEAT_ALERT);
+        return value == 0 || value == 2 || value == 5 || value == 10 ? value : DEFAULT_REPEAT_ALERT;
+    }
+
     /**
      * 写入 JSON 中出现的字段，返回写入后的 keepAlive 值。
      */
@@ -71,6 +79,11 @@ public final class ReminderSettings {
         }
         if (json.has("keepAlive")) {
             editor.putBoolean(KEY_KEEP_ALIVE, json.optBoolean("keepAlive", DEFAULT_KEEP_ALIVE));
+        }
+        if (json.has("repeatAlertMinutes")) {
+            int value = json.optInt("repeatAlertMinutes", DEFAULT_REPEAT_ALERT);
+            if (value != 0 && value != 2 && value != 5 && value != 10) value = DEFAULT_REPEAT_ALERT;
+            editor.putInt(KEY_REPEAT_ALERT, value);
         }
         editor.apply();
         return keepAlive();

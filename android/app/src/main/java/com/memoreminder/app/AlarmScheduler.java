@@ -35,6 +35,8 @@ public final class AlarmScheduler {
     private static final int SNOOZE_REQUEST_BASE = 10000;
     private static final int SNOOZE_REQUEST_RANGE = 4000;
     private static final int TEST_REQUEST_CODE = 20000;
+    private static final int NAG_REQUEST_BASE = 30000;
+    private static final int NAG_REQUEST_RANGE = 20000;
     private static final int TEST_NOTIFICATION_ID = 99002;
     private static final int MISSED_NOTIFICATION_ID = 99001;
     private static final long MISSED_WINDOW_MS = 12L * 60L * 60L * 1000L;
@@ -208,6 +210,28 @@ public final class AlarmScheduler {
         intent.putExtra(EXTRA_REQUEST_CODE, requestCode);
         Log.d(TAG, "snooze at " + at + " requestCode=" + requestCode);
         return schedulePending(context, intent, requestCode, at);
+    }
+
+    /** 到点未处理时的重复提醒闹钟，跟原提醒同一个 notification id。 */
+    public static synchronized boolean scheduleNag(Context context, int notificationId,
+                                                   String title, String body, String time, long at,
+                                                   String key, int nagCount, int repeatMinutes) {
+        if (repeatMinutes <= 0 || nagCount > 2) return false;
+        int requestCode = NAG_REQUEST_BASE + (Math.abs(notificationId) % NAG_REQUEST_RANGE);
+        long triggerAt = System.currentTimeMillis() + repeatMinutes * 60L * 1000L;
+        Intent intent = new Intent(context, AlarmReceiver.class);
+        intent.setAction(AlarmReceiver.ACTION_NAG);
+        intent.putExtra(EXTRA_TITLE, title);
+        intent.putExtra(EXTRA_BODY, body);
+        intent.putExtra(EXTRA_TIME, time);
+        intent.putExtra(EXTRA_AT, at);
+        intent.putExtra(EXTRA_KEY, key);
+        intent.putExtra(EXTRA_ID, notificationId);
+        intent.putExtra(EXTRA_REQUEST_CODE, requestCode);
+        intent.putExtra(AlarmReceiver.EXTRA_NAG_COUNT, nagCount);
+        intent.putExtra(AlarmReceiver.EXTRA_NAG_MINUTES, repeatMinutes);
+        Log.d(TAG, "nag #" + nagCount + " at " + triggerAt + " key=" + key);
+        return schedulePending(context, intent, requestCode, triggerAt);
     }
 
     private static boolean schedulePending(Context context, Intent intent, int requestCode, long at) {

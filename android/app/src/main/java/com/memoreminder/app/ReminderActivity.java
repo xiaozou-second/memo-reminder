@@ -341,6 +341,7 @@ public class ReminderActivity extends Activity {
     }
 
     private void snooze() {
+        if (!key.isEmpty()) ReminderState.markHandled(this, key);
         boolean scheduled = AlarmScheduler.scheduleSnooze(
                 this, notificationId, title, body, time, SNOOZE_DELAY_MS, key);
         Log.d(TAG, "snooze scheduled=" + scheduled);

@@ -66,6 +66,17 @@ export function clearPendingCompletions() {
   }
 }
 
+// 页面内横幅处理完提醒后，通知原生侧「已处理」，停止重复提醒
+export function markReminderHandled(key) {
+  const bridge = nativeBridge();
+  if (!bridge || !key) return;
+  try {
+    bridge.markReminderHandled(key);
+  } catch (error) {
+    // 忽略桥接异常
+  }
+}
+
 // 页面内横幅处理完提醒后，同步撤掉系统通知（通知 id = key 的 hash）
 export function dismissNativeNotification(key) {
   const bridge = nativeBridge();
@@ -157,10 +168,11 @@ export function vibrate(milliseconds) {
 }
 
 const DEFAULT_SETTINGS = {
-  mode: "notification",
+  mode: "fullscreen",
   vibrationMs: 1200,
   sound: true,
   keepAlive: false,
+  repeatAlertMinutes: 5,
   batteryExempt: false,
   fullScreenSupported: false,
   fullScreenAllowed: true,

@@ -37,7 +37,7 @@ public class MainActivity extends Activity {
     private static final String PREFS = "memo_prefs";
     private static final String KEY_ASKED_NOTIFICATIONS = "asked_notifications";
     private static final int REQUEST_NOTIFICATIONS = 1001;
-    private static final String APP_VERSION = "1.3.4";
+    private static final String APP_VERSION = "1.3.5";
 
     private WebView webView;
     private boolean pageLoaded = false;
@@ -175,6 +175,7 @@ public class MainActivity extends Activity {
             json.put("vibrationMs", settings.vibrationMs());
             json.put("sound", settings.sound());
             json.put("keepAlive", settings.keepAlive());
+            json.put("repeatAlertMinutes", settings.repeatAlertMinutes());
             json.put("batteryExempt", batteryExempt());
             json.put("fullScreenSupported", Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE);
             json.put("fullScreenAllowed", fullScreenAllowed());
@@ -449,6 +450,11 @@ public class MainActivity extends Activity {
                     openOverlaySettings();
                 }
             });
+        }
+
+        @JavascriptInterface
+        public void markReminderHandled(String key) {
+            ReminderState.markHandled(MainActivity.this, key);
         }
 
         @JavascriptInterface

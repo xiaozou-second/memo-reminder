@@ -3,7 +3,7 @@
 import { WEEKDAY_LABELS, pad2, formatDate, parseDate, occursOn, dueNotifications, weekdayOf, sortedWeekdays, repeatLabel, occurrenceKey, isDone, isWorkdays } from "./reminders.js";
 import { parseQuickAdd, describeQuickAdd } from "./quick-add.js";
 import { REPEAT_VALUES, createId, loadFired, loadItems, loadLocalSettings, loadTheme, pruneFired, saveFired, saveItems, saveLocalSettings, saveTheme } from "./store.js";
-import { clearPendingCompletions, dismissNativeNotification, isNative, openNotificationSettings, readNativeSettings, readNativeStatus, readPendingCompletions, requestBatteryExemption, requestExactAlarmPermission, requestFullScreenPermission, requestNotificationPermission, requestOverlayPermission, saveNativeSettings, sendTestNotification, setNativeTheme, syncNativeAlarms, vibrate, webNotify } from "./native.js";
+import { clearPendingCompletions, dismissNativeNotification, isNative, markReminderHandled, openNotificationSettings, readNativeSettings, readNativeStatus, readPendingCompletions, requestBatteryExemption, requestExactAlarmPermission, requestFullScreenPermission, requestNotificationPermission, requestOverlayPermission, saveNativeSettings, sendTestNotification, setNativeTheme, syncNativeAlarms, vibrate, webNotify } from "./native.js";
 import { askConfirm, closeConfirm, closeEditor, closePicker, closeQuickComposer, els, hideReminderBanner, isConfirmOpen, isEditorOpen, isPickerOpen, isQuickComposerOpen, openEditor, openPicker, openQuickComposer, render, renderForm, renderQuickAdd, renderReminderBanner, setView, toast } from "./ui.js";
 
 const SETTINGS_DEFAULTS = {
@@ -11,6 +11,7 @@ const SETTINGS_DEFAULTS = {
   vibrationMs: 1200,
   sound: true,
   keepAlive: false,
+  repeatAlertMinutes: 5,
   batteryExempt: false,
   fullScreenSupported: false,
   fullScreenAllowed: true,
@@ -223,6 +224,13 @@ async function deleteEditing() {
   const index = state.items.findIndex((candidate) => candidate.id === id);
   state.items = state.items.filter((candidate) => candidate.id !== id);
   clearReminderFor(id, null);
+  // 删除后让这条提醒的重复提醒 / 通知一起停下
+  [formatDate(new Date()), item.date].forEach((date) => {
+    if (!date) return;
+    const key = id + "@" + date;
+    markReminderHandled(key);
+    dismissNativeNotification(key);
+  });
   persist();
   closeEditorState();
   syncAfterChange();
@@ -259,7 +267,10 @@ function toggleDone(id, dateStr) {
   if (!item.completions) item.completions = {};
   if (item.completions[date]) delete item.completions[date];
   else item.completions[date] = new Date().toISOString();
-  if (item.completions[date]) clearReminderFor(id, date);
+  if (item.completions[date]) {
+    clearReminderFor(id, date);
+    markReminderHandled(occurrenceKey(item, date));
+  }
   vibrate(12);
   persist();
   syncAfterChange();
@@ -430,6 +441,7 @@ function applySettings(patch) {
       vibrationMs: state.settings.vibrationMs,
       sound: state.settings.sound,
       keepAlive: state.settings.keepAlive,
+      repeatAlertMinutes: state.settings.repeatAlertMinutes,
     });
     state.settings = readNativeSettings();
   } else {
@@ -745,7 +757,11 @@ function showNextReminder() {
 
 function dismissReminder() {
   const reminder = state.reminder;
-  if (reminder) dismissNativeNotification(reminder.key || reminder.item.id + "@" + reminder.date);
+  if (reminder) {
+    const key = reminder.key || reminder.item.id + "@" + reminder.date;
+    markReminderHandled(key);
+    dismissNativeNotification(key);
+  }
   state.reminder = null;
   hideReminderBanner();
   window.setTimeout(showNextReminder, 280);
@@ -1038,6 +1054,30 @@ function bindEvents() {
   els.settingVibration.addEventListener("click", (event) => {
     const button = event.target.closest("[data-vibration]");
     if (button) handleVibrationChange(button.dataset.vibration);
+  });
+  els.settingRepeatAlert.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-repeat-alert]");
+    if (!button) return;
+    if (!isNative()) {
+      toast({ title: "重复提醒需在 APK 内使用", tone: "muted" });
+      return;
+    }
+    const minutes = Number(button.dataset.repeatAlert) || 0;
+    applySettings({ repeatAlertMinutes: minutes });
+    toast({
+      title: minutes > 0 ? "已开启重复提醒：每 " + minutes + " 分钟" : "已关闭重复提醒",
+      body: minutes > 0 ? "到点没处理会再提醒，最多 2 次" : "",
+      tone: "success",
+      icon: "check",
+    });
+  });
+  els.quickChips.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-fill]");
+    if (!button) return;
+    els.quickAddInput.value = button.dataset.fill;
+    els.quickAddInput.focus();
+    handleQuickAddInput();
+    vibrate(8);
   });
   els.settingSound.addEventListener("click", toggleSoundSetting);
   els.settingKeepalive.addEventListener("click", toggleKeepAlive);
